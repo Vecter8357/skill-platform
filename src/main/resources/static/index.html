@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skill Platform · 管理台</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="#skills"><span class="logo" aria-hidden="true">S</span><span>Skill Platform<small>管理台</small></span></a>
+    <nav aria-label="主导航">
+      <a href="#skills" data-page="skills">Skill 版本</a>
+      <a href="#events" data-page="events">学习事件</a>
+      <a href="#runs" data-page="runs">执行记录</a>
+      <a href="#match" data-page="match">匹配诊断</a>
+    </nav>
+    <p class="connection"><span></span><span id="connection">正在连接</span></p>
+  </aside>
+  <main>
+    <header class="page-header">
+      <div><h1 id="page-title">Skill 版本</h1><p id="page-description"></p></div>
+      <div class="toolbar">
+        <button type="button" id="authorization" hidden>设置管理令牌</button>
+        <button type="button" id="refresh">刷新</button>
+        <label class="button primary" for="zip">导入 ZIP</label>
+        <input type="file" id="zip" accept=".zip,application/zip" hidden>
+      </div>
+    </header>
+    <p id="notice" role="status" hidden></p>
+    <section id="content" aria-labelledby="page-title"></section>
+  </main>
+</div>
+<dialog id="dialog">
+  <form id="dialog-form">
+    <header><h2 id="dialog-title"></h2><button type="button" id="close">关闭</button></header>
+    <div id="dialog-content"></div>
+    <p id="dialog-error" role="alert" hidden></p>
+    <footer><button class="primary" id="submit" type="submit">确认</button></footer>
+  </form>
+</dialog>
+</body>
+</html>
