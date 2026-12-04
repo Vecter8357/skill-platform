@@ -3,6 +3,7 @@
 const pages = {
   skills: ['Skill 版本', '审阅候选、发布版本并管理自动触发。'],
   events: ['学习事件', '查看接入方上报结果，并从成功运行记录草稿。'],
+  memory: ['采集记录', '查看外部 Agent 上报的任务、运行轨迹和决策摘要。'],
   runs: ['执行记录', '查看 DAG 执行结果并处理待审批操作。'],
   match: ['匹配诊断', '用意图标识和输入检查可用的 Skill。']
 };
@@ -43,7 +44,9 @@ async function api(path, options = {}) {
   if (!response.ok) {
     if (response.status === 403) select('#authorization').hidden = false;
     const details = await response.json().catch(() => ({}));
-    throw new Error(details.error || details.message || '请求失败（' + response.status + '）');
+    const error = new Error(details.error || details.message || '请求失败（' + response.status + '）');
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
@@ -288,11 +291,13 @@ async function refresh() {
     let content;
     if (page === 'skills') content = skillList(await api('/skills'));
     if (page === 'events') content = eventList(await api('/events'));
+    if (page === 'memory') content = await memoryPage();
     if (page === 'runs') content = runList(await api('/skill-runs'));
     if (page === 'match') content = matchForm();
     if (turn === generation) {
       select('#content').replaceChildren(content);
       select('#connection').textContent = '本地服务已连接';
+      if (select('#notice').hasAttribute('data-error')) notice('');
     }
   } catch (error) {
     if (turn === generation) {

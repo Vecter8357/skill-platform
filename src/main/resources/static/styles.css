@@ -54,6 +54,21 @@ dialog header { margin-bottom: 15px; }
 dialog footer { margin-top: 16px; justify-content: flex-end; }
 dialog pre { background: #edf0e6; padding: 14px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 53vh; overflow: auto; }
 #dialog-error { margin: 13px 0 0; }
+.memory-page [aria-pressed=true] { background: #3e5836; border-color: #3e5836; color: white; }
+.memory-lookup, .memory-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.memory-lookup { margin-left: auto; }
+.memory-pagination:not(:empty) { justify-content: flex-end; margin-top: 12px; }
+.memory-details { display: grid; gap: 12px; }
+.memory-details > button { justify-self: start; }
+.memory-details h3 { margin: 4px 0 0; font-size: 15px; }
+.memory-summary { overflow-wrap: anywhere; line-height: 1.6; }
+.memory-facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 12px; font-size: 13px; }
+.memory-facts:empty { display: none; }
+.memory-facts dt { color: #5b6354; }
+.memory-facts dd { margin: 0; overflow-wrap: anywhere; }
+.memory-details summary { cursor: pointer; color: #3e5836; overflow-wrap: anywhere; }
+.memory-details details .memory-facts { margin-top: 9px; }
+.memory-details details pre { margin-bottom: 0; }
 [hidden] { display: none !important; }
 @media (max-width: 760px) {
   .app { display: block; }
@@ -64,4 +79,5 @@ dialog pre { background: #edf0e6; padding: 14px; border-radius: 8px; white-space
   main { padding: 27px 17px; }
   .page-header { flex-wrap: wrap; gap: 10px; }
   th, td { padding: 12px; }
+  .memory-lookup { margin-left: 0; }
 }

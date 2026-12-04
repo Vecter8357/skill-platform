@@ -145,7 +145,6 @@ final class SkillController {
     private String owner(String auth) {
         MemoryAccess access = memoryAccess.getIfAvailable();
         if (access == null || access.admin(auth)) return null;
-        access.requireReader(auth);
         return MemoryAccess.owner(auth);
     }
 

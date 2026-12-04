@@ -11,9 +11,9 @@ import java.util.regex.Pattern;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.support.Checks.traceIdentifier;
 
-record MemoryTrace(String eventId, String traceId, String rootRequestId, String producerId, int sequence,
-                   Type type, String intent, JsonNode data) {
-    enum Type { TASK_STARTED, MODEL_REQUEST, MODEL_RESPONSE, TOOL_RESULT, SKILL_STARTED, SKILL_RESULT,
+public record MemoryTrace(String eventId, String traceId, String rootRequestId, String producerId, int sequence,
+                           Type type, String intent, JsonNode data) {
+    public enum Type { TASK_STARTED, MODEL_REQUEST, MODEL_RESPONSE, TOOL_RESULT, SKILL_STARTED, SKILL_RESULT,
         SKILL_OBSERVATION, TASK_COMPLETED }
 
     private static final Pattern SENSITIVE = Pattern.compile("(?i)authorization|password|token|apikey|secret|credential|cookie|prompt");

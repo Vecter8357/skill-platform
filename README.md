@@ -40,13 +40,13 @@ mvn clean package
 java -jar target/skill-platform-0.1.0-SNAPSHOT.jar
 ```
 
-打开 [管理台](http://127.0.0.1:8096/)。API 前缀为 `/v1`，可用 `GET /v1/skills` 验证连通性。`GET /v1` 本身没有路由。局域网部署通过 `SKILL_BIND_ADDRESS` 指定服务端网卡地址，用 `SKILL_PORT` 配置端口。客户端使用能访问该网卡的地址。
+打开 [管理台](http://127.0.0.1:8899/)。API 前缀为 `/v1`，可用 `GET /v1/skills` 验证连通性。`GET /v1` 本身没有路由。局域网部署通过 `SKILL_BIND_ADDRESS` 指定服务端网卡地址，用 `SKILL_PORT` 配置端口。客户端使用能访问该网卡的地址。
 
 Skill Memory 默认关闭。关闭时访问范围由监听地址和网络环境控制。开启后 API 按角色令牌鉴权，外部令牌可提交已发布的只读 Skill，运行结果按提交令牌隔离。内部轨迹和审核接口使用管理员令牌。此服务的部署单位是单实例、单数据池。
 
 | 配置 | 用途 |
 | --- | --- |
-| `SKILL_BIND_ADDRESS`、`SKILL_PORT` | 默认 `127.0.0.1` 和 `8096` |
+| `SKILL_BIND_ADDRESS`、`SKILL_PORT` | 默认 `127.0.0.1` 和 `8899` |
 | `SKILL_DB_URL` | H2 JDBC 地址，集成测试使用独立内存库 |
 | `OPENMANUS_SKILL_CONNECTOR` | OpenManus Connector，默认 `http://127.0.0.1:8898/api/skill-connector`。内置 `text.normalize` 和 `text.length` 可独立执行 |
 | `skill-platform.connectors.<前缀>` | 为其他接入方配置固定 Connector URL，例如 `docs` 路由 `docs.read` |
@@ -95,31 +95,31 @@ DAG 运行固定使用已发布的版本，限制嵌套三层，并复核当前�
 
 ## 外部 Agent 接入
 
-把 [外部 Skill 目录](src/main/外置angent-skill配置/) 整体放入宿主可读取的 Skill 路径。根据该机器的位置修改 `SKILL.md` 中的脚本绝对路径，并在宿主配置 `SKILL_PLATFORM_URL` 和对应的角色令牌。客户端使用 Python 3.9+ 标准库。
+把 [外部 Skill 目录](src/main/外置angent-skill配置/) 整体放入宿主可读取的 Skill 路径。根据该机器的位置修改 `SKILL.md` 中的脚本绝对路径，并在宿主配置 `SKILL_PLATFORM_URL`。客户端使用 Python 3.9+ 标准库，外部读取、执行和上报接口可直接调用。
 
 以下示例适用于平台上已发布一个 `normalize-text-whitespace` Skill 的情况。
 
 ```powershell
 $script = (Resolve-Path -LiteralPath 'src/main/外置angent-skill配置/run_skill.py').Path
-$env:SKILL_PLATFORM_URL = 'http://127.0.0.1:8096/v1'
+$env:SKILL_PLATFORM_URL = 'http://127.0.0.1:8899/v1'
 $versions = @(python $script list-skills --intent normalize-text-whitespace | ConvertFrom-Json)
 if ($versions.Count -ne 1) { throw '请先确认要执行的已发布版本' }
 $skill = $versions[0].definition
 '{"text":"  hello    skill platform  "}' | python $script run $skill.id $skill.version
 ```
 
-`skill-info` 显示版本契约，`match-skills` 根据业务输入返回候选，`run-status` 用原执行令牌查询运行。平台匹配为 `AUTO` 时，可给 `run` 添加 `--automatic --intent <意图>`。执行超时后，使用已有 `runId` 查询，或保留原请求 ID 和参数重试。输出结果包含实际 `status`、`runId` 和 `output`。
+`skill-info` 显示版本契约，`match-skills` 根据业务输入返回候选，`run-status` 用已有运行 ID 查询。平台匹配为 `AUTO` 时，可给 `run` 添加 `--automatic --intent <意图>`。执行超时后，使用已有 `runId` 查询，或保留原请求 ID 和参数重试。输出结果包含实际 `status`、`runId` 和 `output`。
 
-启用 Skill Memory 后，按任务上下文协议准备 `task-context.json`，用脚本令牌上报本轮脱敏任务描述和用户约束。将返回的 `taskContextId` 交给宿主，宿主在 `TASK_STARTED` 中绑定本轮实际轨迹，并通过 `host-trace` 或轨迹 API 上报。 [任务上下文协议](src/main/外置angent-skill配置/references/task-context.md) · [宿主轨迹接入](src/main/外置angent-skill配置/references/host-trace.md)
+OpenManus 侧启用 `SKILL_PLATFORM_ENABLED=true` 后，每次顶层 Agent 运行自动上报脱敏任务摘要、模型和工具轨迹、决策摘要。其他宿主在每轮任务结束的回调中后台执行 `report-turn`。管理台「采集记录」显示关联结果。 [宿主回调配置](src/main/外置angent-skill配置/references/host-trace.md#自动上报)
 
 ```powershell
-python $script report-task --input-file ./task-context.json
+python $script report-turn --input-file ./turn.json
 python $script search-memory normalize-text-whitespace --capability text.normalize 1 --require-constraint COLLAPSE_LINE_BREAKS
 ```
 
 检索时为每项硬性要求传入 `--require-constraint <CODE>`。平台只返回已验证这些约束且来源仍有效的正式经验。启用 Qdrant 后，可追加 `--query '将文本换行和重复空格折叠成单个空格'` 按任务描述检索。
 
-任务结束后，外部 Agent 用 `report-decision` 上报本轮实际动作、可观察的依据和结果。摘要关联任务上下文与宿主轨迹，供管理员审核时查阅。 [决策摘要协议](src/main/外置angent-skill配置/references/task-context.md#决策摘要)
+需要单独提交任务或事件的宿主可用 `report-task`、`host-trace` 和 `report-decision`。 [任务和决策协议](src/main/外置angent-skill配置/references/task-context.md)
 
 ## ZIP 迁移
 
@@ -131,7 +131,7 @@ python $script search-memory normalize-text-whitespace --capability text.normali
 
 处理顺序为轨迹收件、离线验证与归集、留出回放、审核发布和检索。平台分别存储待处理轨迹、候选和正式版本。外部检索只读取正式发布且证据有效的版本。
 
-启用时设置 `SKILL_MEMORY_ENABLED=true`，按职责分别提供 `SKILL_MEMORY_HOST_TOKEN`、`SKILL_MEMORY_SCRIPT_TOKEN`、`SKILL_MEMORY_READER_TOKEN` 和 `SKILL_MEMORY_ADMIN_TOKEN`。模型连接、证据撤回和回放 API 见 [Skill Memory 部署与联调](docs/skill-memory-operations.md)。
+平台通过 `SKILL_MEMORY_ENABLED=true` 启用 Skill Memory。管理端使用 `SKILL_MEMORY_ADMIN_TOKEN`。模型连接、证据撤回和回放 API 见 [Skill Memory 部署与联调](docs/skill-memory-operations.md)。
 
 设置 `SKILL_MEMORY_VECTOR_STORE_PROVIDER=qdrant` 可复用现有 Qdrant 实例，并为已发布经验启用独立索引。外部 Agent 可通过 `search-memory --query` 按任务描述检索，相似结果仍由 H2 核验发布状态、来源证据和能力版本。 [相似检索配置](docs/skill-memory-operations.md#按任务描述检索)
 

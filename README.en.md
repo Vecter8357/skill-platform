@@ -43,13 +43,13 @@ mvn clean package
 java -jar target/skill-platform-0.1.0-SNAPSHOT.jar
 ```
 
-Open the admin console. The API lives under `/v1`. Use `GET /v1/skills` to check connectivity because the prefix itself has no route. For LAN deployments, set `SKILL_BIND_ADDRESS` to the server's network interface address and set `SKILL_PORT` as needed. Clients use the address they can reach. [Admin console](http://127.0.0.1:8096/)
+Open the admin console. The API lives under `/v1`. Use `GET /v1/skills` to check connectivity because the prefix itself has no route. For LAN deployments, set `SKILL_BIND_ADDRESS` to the server's network interface address and set `SKILL_PORT` as needed. Clients use the address they can reach. [Admin console](http://127.0.0.1:8899/)
 
 Skill Memory is off by default. With Skill Memory off, the bind address and network configuration control access. Once enabled, the API checks role tokens. External clients can submit published read-only Skills, and access to run results is scoped to the submitting token. Internal traces and review endpoints require an admin token. Deploy each service as a single instance with its own database.
 
 | Setting | Purpose |
 | --- | --- |
-| `SKILL_BIND_ADDRESS`, `SKILL_PORT` | Default to `127.0.0.1` and `8096` |
+| `SKILL_BIND_ADDRESS`, `SKILL_PORT` | Default to `127.0.0.1` and `8899` |
 | `SKILL_DB_URL` | H2 JDBC URL. Integration tests use an independent in-memory database |
 | `OPENMANUS_SKILL_CONNECTOR` | OpenManus Connector URL, defaulting to `http://127.0.0.1:8898/api/skill-connector`. Built-in `text.normalize` and `text.length` capabilities run independently |
 | `skill-platform.connectors.<prefix>` | Fixed Connector URLs for other integrations. For example, the `docs` prefix routes `docs.read` |
@@ -98,31 +98,31 @@ DAG execution pins published versions, limits nesting to three levels, and reche
 
 ## External Agent integration
 
-Copy the entire external Skill folder into a directory the host scans for Skills. Set the absolute path to the script in `SKILL.md` for the host machine and configure `SKILL_PLATFORM_URL` and the appropriate role tokens. The client uses the Python 3.9+ standard library. [External Skill folder](src/main/外置angent-skill配置/)
+Copy the entire external Skill folder into a directory the host scans for Skills. Set the script path in `SKILL.md` and configure `SKILL_PLATFORM_URL`. The Python 3.9+ client can read, execute, and report without credentials. [External Skill folder](src/main/外置angent-skill配置/)
 
 This example assumes the platform has one published Skill for `normalize-text-whitespace`.
 
 ```powershell
 $script = (Resolve-Path -LiteralPath 'src/main/外置angent-skill配置/run_skill.py').Path
-$env:SKILL_PLATFORM_URL = 'http://127.0.0.1:8096/v1'
+$env:SKILL_PLATFORM_URL = 'http://127.0.0.1:8899/v1'
 $versions = @(python $script list-skills --intent normalize-text-whitespace | ConvertFrom-Json)
 if ($versions.Count -ne 1) { throw 'Select the published version to run first' }
 $skill = $versions[0].definition
 '{"text":"  hello    skill platform  "}' | python $script run $skill.id $skill.version
 ```
 
-Use `skill-info` to inspect a version's contract, `match-skills` to find candidates for a task input, and `run-status` to look up a run with its original execution token. When a match has the `AUTO` decision, add `--automatic --intent <intent>` to `run`. If a request times out, look up the existing `runId` or retry with the original request ID and arguments. The result includes the actual `status`, `runId`, and `output`.
+Use `skill-info` to inspect a version's contract, `match-skills` to find candidates for a task input, and `run-status` to look up a run by ID. When a match has the `AUTO` decision, add `--automatic --intent <intent>` to `run`. If a request times out, look up the existing `runId` or retry with the original request ID and arguments. The result includes the actual `status`, `runId`, and `output`.
 
-With Skill Memory enabled, use the task context protocol to prepare `task-context.json`. Submit a sanitized description and the user's constraints using the script token. Pass the returned `taskContextId` to the host so it can bind the current run in `TASK_STARTED` and submit observed events through `host-trace` or the trace API. [Task context protocol (Chinese)](src/main/外置angent-skill配置/references/task-context.md) · [Host trace guide (Chinese)](src/main/外置angent-skill配置/references/host-trace.md)
+With `SKILL_PLATFORM_ENABLED=true`, OpenManus automatically reports sanitized task summaries, model and tool traces, and decision summaries for top-level runs. Other hosts can call `report-turn` in a background task completion callback. The console displays the linked records. [Host callback guide (Chinese)](src/main/外置angent-skill配置/references/host-trace.md#自动上报)
 
 ```powershell
-python $script report-task --input-file ./task-context.json
+python $script report-turn --input-file ./turn.json
 python $script search-memory normalize-text-whitespace --capability text.normalize 1 --require-constraint COLLAPSE_LINE_BREAKS
 ```
 
 Pass `--require-constraint <CODE>` for each mandatory requirement. Results include only published memories that have been verified against those constraints and still have valid evidence. With Qdrant enabled, add `--query 'Collapse line breaks and repeated whitespace into a single space'` to search by task description.
 
-After each reported task, the external agent uses `report-decision` to submit actions taken, observable evidence behind those actions, and the outcome. The summary links to the task context and host trace for administrator review. [Decision summary protocol (Chinese)](src/main/外置angent-skill配置/references/task-context.md#决策摘要)
+For individual submissions, hosts can use `report-task`, `host-trace`, and `report-decision`. [Task and decision protocol (Chinese)](src/main/外置angent-skill配置/references/task-context.md)
 
 ## ZIP migration
 
@@ -134,7 +134,7 @@ Add the source instance's public key to the destination's trusted keys. Import f
 
 Skill Memory ingests traces, validates and summarizes them offline, runs held-out replays, and exposes approved practices for retrieval. The platform stores pending traces, candidates, and released versions separately. External queries return only published versions backed by valid evidence.
 
-Set `SKILL_MEMORY_ENABLED=true` and configure `SKILL_MEMORY_HOST_TOKEN`, `SKILL_MEMORY_SCRIPT_TOKEN`, `SKILL_MEMORY_READER_TOKEN`, and `SKILL_MEMORY_ADMIN_TOKEN` according to their roles. The operations guide covers the model connection, evidence revocation, and replay APIs. [Skill Memory operations guide (Chinese)](docs/skill-memory-operations.md)
+Set `SKILL_MEMORY_ENABLED=true` to enable Skill Memory and configure `SKILL_MEMORY_ADMIN_TOKEN` for the admin console. The operations guide covers the model connection, evidence revocation, and replay APIs. [Skill Memory operations guide (Chinese)](docs/skill-memory-operations.md)
 
 Set `SKILL_MEMORY_VECTOR_STORE_PROVIDER=qdrant` to reuse an existing Qdrant instance with a separate index for published memories. External agents can use `search-memory --query` to search by task description. Skill Platform checks each match against the release status, evidence, and capability versions in H2 before returning it. [Similarity search configuration (Chinese)](docs/skill-memory-operations.md#按任务描述检索)
 

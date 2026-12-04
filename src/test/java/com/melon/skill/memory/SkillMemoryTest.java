@@ -33,9 +33,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:skill-memory-test",
         "skill-platform.memory.enabled=true",
-        "skill-platform.memory.host-token=host-test",
-        "skill-platform.memory.script-token=script-test",
-        "skill-platform.memory.reader-token=reader-test",
         "skill-platform.memory.admin-token=admin-test",
         "skill-platform.memory.settle-delay=0s"
 })
@@ -51,6 +48,7 @@ class SkillMemoryTest {
     @Autowired SkillRuns runs;
     @Autowired SkillRegistry registry;
     @Autowired MemoryTaskInbox tasks;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     private static final AtomicInteger MODEL_CALLS = new AtomicInteger();
     private static final HttpServer MODEL = fixture();
 
@@ -62,35 +60,58 @@ class SkillMemoryTest {
                  "constraints":[{"id":"c1","level":"REQUIRED","code":"USE_PASTED_TEXT_ONLY"}]}
                 """;
         var endpoint = "/v1/events/task-context";
-        var first = http.perform(post(endpoint).header("Authorization", "Bearer script-test")
+        var first = http.perform(post(endpoint)
                 .contentType("application/json").content(body)).andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("RECEIVED")).andReturn();
         String id = json.readTree(first.getResponse().getContentAsByteArray()).path("taskContextId").asText();
-        http.perform(post(endpoint).header("Authorization", "Bearer script-test").contentType("application/json").content(body))
+        http.perform(post(endpoint).contentType("application/json").content(body))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.taskContextId").value(id));
-        http.perform(post(endpoint).header("Authorization", "Bearer script-test").contentType("application/json")
+        http.perform(post(endpoint).contentType("application/json")
                 .content(body.replace("重复空格", "连续空格"))).andExpect(status().isConflict());
-        http.perform(post(endpoint).header("Authorization", "Bearer reader-test").contentType("application/json").content(body))
-                .andExpect(status().isForbidden());
+        http.perform(post(endpoint).contentType("application/json").content(body))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.taskContextId").value(id));
         for (String invalid : List.of(body.replace("local-input", "a/b.txt"), body.replace("合并粘贴文本中的重复空格。", "alice@example.org"),
                 body.replace("\"schemaVersion\":1", "\"schemaVersion\":1,\"validated\":true"))) {
-            http.perform(post(endpoint).header("Authorization", "Bearer script-test").contentType("application/json")
+            http.perform(post(endpoint).contentType("application/json")
                     .content(invalid)).andExpect(status().isBadRequest());
         }
         assertThat(traces.find(id)).isNull();
-        http.perform(get(endpoint + "/{id}", id).header("Authorization", "Bearer host-test"))
+        http.perform(get(endpoint + "/{id}", id))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.constraints[0].code").value("USE_PASTED_TEXT_ONLY"));
-        http.perform(get(endpoint + "/{id}", id).header("Authorization", "Bearer script-test"))
-                .andExpect(status().isForbidden());
         var start = event("linked-report", 1, "TASK_STARTED", Map.of("taskContextId", id));
-        byte[] trace = json.writeValueAsBytes(start);
-        http.perform(post("/v1/events/trace").header("Authorization", "Bearer script-test").contentType("application/json").content(trace))
-                .andExpect(status().isBadRequest());
         submit(start);
         http.perform(post("/v1/events/trace").header("Authorization", "Bearer host-test").contentType("application/json")
                 .content(json.writeValueAsBytes(event("other-root", 1, "TASK_STARTED", Map.of("taskContextId", id)))))
                 .andExpect(status().isConflict());
         assertThat(traces.find("other-root")).isNull();
+
+        String taskList = "/v1/memory-admin/task-contexts";
+        String traceList = "/v1/memory-admin/traces";
+        String decisionList = taskList + "/" + id + "/decision-summaries";
+        for (String route : List.of(taskList, traceList, decisionList, taskList + "/" + id + "/traces")) {
+            http.perform(get(route).header("Authorization", "Bearer reader-test")).andExpect(status().isForbidden());
+        }
+        http.perform(get(taskList).header("Authorization", "Bearer admin-test"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].taskContextId").value(id))
+                .andExpect(jsonPath("$.items[0].context.constraints[0].code").value("USE_PASTED_TEXT_ONLY"))
+                .andExpect(jsonPath("$.items[0].owner").doesNotExist());
+        http.perform(get(taskList + "/{id}/traces", id).header("Authorization", "Bearer admin-test"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value("linked-report"));
+        http.perform(get(traceList).header("Authorization", "Bearer admin-test"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isArray());
+        http.perform(get(traceList).param("offset", "-1").header("Authorization", "Bearer admin-test"))
+                .andExpect(status().isBadRequest());
+        var report = Map.of("schemaVersion", 1, "taskContextId", id, "reportId", "audit-note",
+                "traceId", "linked-report", "decisions", List.of(Map.of("action", "核对文本来源", "basis", "用户要求")),
+                "outcome", "等待宿主完成事件");
+        http.perform(post("/v1/events/decision-summary")
+                .contentType("application/json").content(json.writeValueAsBytes(report))).andExpect(status().isAccepted());
+        jdbc.update("DELETE FROM memory_decision_index WHERE task_context_id=?", id);
+        new MemoryDecisionSummaries(store, tasks, traces, jdbc);
+        http.perform(get(decisionList).header("Authorization", "Bearer admin-test"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].reportId").value("audit-note"));
+        http.perform(get(decisionList + "/audit-note").header("Authorization", "Bearer admin-test"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.traceStatus").value("UNLINKED"));
     }
 
     @DynamicPropertySource
@@ -107,13 +128,10 @@ class SkillMemoryTest {
         Map<String, Object> data = Map.of("round", 1, "inputRef", "local-ref", "tools", new String[]{"text.normalize"});
         var event = event("trace-intake", 1, "MODEL_REQUEST", data);
         for (int n = 0; n < 2; n++) {
-            http.perform(post("/v1/events/trace").header("Authorization", "Bearer host-test")
+            http.perform(post("/v1/events/trace")
                     .contentType("application/json").content(json.writeValueAsBytes(event)))
                     .andExpect(status().isAccepted());
         }
-        http.perform(post("/v1/events/trace").header("Authorization", "Bearer script-test")
-                .contentType("application/json").content(json.writeValueAsBytes(event)))
-                .andExpect(status().isBadRequest());
         http.perform(post("/v1/events/trace").header("Authorization", "Bearer host-test")
                 .contentType("application/json").content(" ".repeat(16_385))).andExpect(status().isPayloadTooLarge());
         http.perform(post("/v1/events/trace").header("Authorization", "Bearer host-test")
@@ -208,7 +226,7 @@ class SkillMemoryTest {
 
         for (int limit : List.of(11, 20)) {
             String intent = "threshold-" + limit;
-            var configured = new MemorySettings(true, settings.hostToken(), settings.scriptToken(), settings.readerToken(),
+            var configured = new MemorySettings(true,
                     settings.adminToken(), Map.of(intent, "text-normalize-v1"), limit, 25,
                     java.time.Duration.ZERO, settings.incompleteAfter());
             var processor = new MemoryBatchProcessor(configured, store, traces, work, model, runs, registry, tasks);

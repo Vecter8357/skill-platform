@@ -21,6 +21,10 @@ import static com.melon.skill.support.Checks.traceIdentifier;
 @RequestMapping("/v1")
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
 final class MemoryTraceController {
+    private static final int PAGE_SIZE = 25;
+
+    record Page<T>(List<T> items, Integer nextOffset) {}
+
     private final MemoryAccess access;
     private final MemoryTraceStore traces;
 
@@ -40,17 +44,12 @@ final class MemoryTraceController {
     @PostMapping("/events/task-context")
     ResponseEntity<MemoryTaskInbox.Receipt> task(@RequestHeader(name = "Authorization", required = false) String authorization,
                                                 HttpServletRequest request) throws IOException {
-        access.ingestion(authorization);
         JsonNode data = store.read(body(request, 8192), JsonNode.class);
         return ResponseEntity.accepted().body(taskInbox.accept(authorization, MemoryTaskContext.read(data)));
     }
 
     @GetMapping("/events/task-context/{id}")
-    MemoryTaskContext taskContext(@RequestHeader(name = "Authorization", required = false) String authorization,
-                                  @PathVariable String id) {
-        if (!access.admin(authorization) && access.ingestion(authorization) != MemoryAccess.Role.HOST) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
-        }
+    MemoryTaskContext taskContext(@PathVariable String id) {
         return context(id);
     }
 
@@ -61,11 +60,26 @@ final class MemoryTraceController {
         return context(id);
     }
 
+    @GetMapping("/memory-admin/task-contexts")
+    Page<MemoryTaskInbox.AdminTask> recentTasks(@RequestHeader(name = "Authorization", required = false) String authorization,
+                                                @RequestParam(defaultValue = "0") int offset) {
+        access.requireAdmin(authorization);
+        require(offset >= 0 && offset <= Integer.MAX_VALUE - PAGE_SIZE, "分页位置无效");
+        return page(taskInbox.recent(offset, PAGE_SIZE + 1), offset);
+    }
+
+    @GetMapping("/memory-admin/task-contexts/{id}/traces")
+    List<MemoryTraceStore.Trace> taskTraces(@RequestHeader(name = "Authorization", required = false) String authorization,
+                                           @PathVariable String id) {
+        access.requireAdmin(authorization);
+        context(id);
+        return traces.forTask(id);
+    }
+
     @PostMapping("/events/decision-summary")
     ResponseEntity<MemoryDecisionSummaries.Receipt> decisionSummary(
             @RequestHeader(name = "Authorization", required = false) String authorization,
             HttpServletRequest request) throws IOException {
-        access.ingestion(authorization);
         return ResponseEntity.accepted().body(decisions.accept(authorization, store.read(body(request, 8192), JsonNode.class)));
     }
 
@@ -77,18 +91,26 @@ final class MemoryTraceController {
         return decisions.review(taskId, reportId);
     }
 
+    @GetMapping("/memory-admin/task-contexts/{taskId}/decision-summaries")
+    Page<MemoryDecisionSummaries.Summary> decisionSummaries(
+            @RequestHeader(name = "Authorization", required = false) String authorization,
+            @PathVariable String taskId, @RequestParam(defaultValue = "0") int offset) {
+        access.requireAdmin(authorization);
+        context(taskId);
+        require(offset >= 0 && offset <= Integer.MAX_VALUE - PAGE_SIZE, "分页位置无效");
+        return page(decisions.list(taskId, offset, PAGE_SIZE + 1), offset);
+    }
+
     private MemoryTaskContext context(String id) {
         traceIdentifier(id);
         return taskInbox.find(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND)).context();
     }
 
     @PostMapping("/events/trace")
-    ResponseEntity<Void> submit(@RequestHeader(name = "Authorization", required = false) String authorization,
-                                HttpServletRequest request) throws IOException {
-        var role = access.ingestion(authorization);
+    ResponseEntity<Void> submit(HttpServletRequest request) throws IOException {
         MemoryTrace event = store.read(body(request, 16_384), MemoryTrace.class);
         require(event != null, "缺少轨迹事件");
-        traces.accept(event, role);
+        traces.accept(event, MemoryAccess.roleFor(event.type()));
         return ResponseEntity.accepted().build();
     }
 
@@ -100,13 +122,19 @@ final class MemoryTraceController {
         return traces.events(id);
     }
 
+    @GetMapping("/memory-admin/traces")
+    Page<MemoryTraceStore.Trace> recentTraces(@RequestHeader(name = "Authorization", required = false) String authorization,
+                                             @RequestParam(defaultValue = "0") int offset) {
+        access.requireAdmin(authorization);
+        require(offset >= 0 && offset <= Integer.MAX_VALUE - PAGE_SIZE, "分页位置无效");
+        return page(traces.recent(offset, PAGE_SIZE + 1), offset);
+    }
+
     @PostMapping("/events/experience-completed")
-    ResponseEntity<Void> submitBatch(@RequestHeader(name = "Authorization", required = false) String authorization,
-                                     HttpServletRequest request) throws IOException {
-        var role = access.ingestion(authorization);
+    ResponseEntity<Void> submitBatch(HttpServletRequest request) throws IOException {
         MemoryTrace[] events = store.read(body(request, 524_288), MemoryTrace[].class);
         require(events != null, "缺少轨迹批次");
-        traces.acceptAll(Arrays.asList(events), role);
+        traces.acceptAll(Arrays.asList(events));
         return ResponseEntity.accepted().build();
     }
 
@@ -121,6 +149,11 @@ final class MemoryTraceController {
     @ExceptionHandler(IllegalArgumentException.class)
     ResponseEntity<Void> invalid() {
         return ResponseEntity.badRequest().build();
+    }
+
+    private static <T> Page<T> page(List<T> items, int offset) {
+        return items.size() > PAGE_SIZE ? new Page<>(items.subList(0, PAGE_SIZE), offset + PAGE_SIZE)
+                : new Page<>(items, null);
     }
 
     private static byte[] body(HttpServletRequest request, int limit) throws IOException {

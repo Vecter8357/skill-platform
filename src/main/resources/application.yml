@@ -1,6 +1,6 @@
 server:
   address: ${SKILL_BIND_ADDRESS:127.0.0.1}
-  port: ${SKILL_PORT:8096}
+  port: ${SKILL_PORT:8899}
   tomcat:
     max-http-form-post-size: 4MB
 spring:
@@ -21,14 +21,11 @@ skill-platform:
   embedding-model: ${SKILL_EMBEDDING_MODEL:BAAI/bge-m3}
   embedding-key: ${GJLD_EMBEDDING:}
   memory:
-    enabled: ${SKILL_MEMORY_ENABLED:false}
-    host-token: ${SKILL_MEMORY_HOST_TOKEN:}
-    script-token: ${SKILL_MEMORY_SCRIPT_TOKEN:}
-    reader-token: ${SKILL_MEMORY_READER_TOKEN:}
-    admin-token: ${SKILL_MEMORY_ADMIN_TOKEN:}
+    enabled: ${SKILL_MEMORY_ENABLED:true}
+    admin-token: ${SKILL_MEMORY_ADMIN_TOKEN:vecter0001}
     min-samples: ${SKILL_MEMORY_MIN_SAMPLES:3}
     batch-size: ${SKILL_MEMORY_BATCH_SIZE:12}
-    settle-delay: ${SKILL_MEMORY_SETTLE_DELAY:60s}
+    settle-delay: ${SKILL_MEMORY_SETTLE_DELAY:600s}
     incomplete-after: ${SKILL_MEMORY_INCOMPLETE_AFTER:24h}
     schedule-ms: ${SKILL_MEMORY_BATCH_INTERVAL_MS:86400000}
     validators:

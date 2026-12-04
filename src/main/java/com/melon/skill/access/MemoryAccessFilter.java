@@ -7,7 +7,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 
@@ -26,30 +25,17 @@ final class MemoryAccessFilter extends OncePerRequestFilter {
         String path = request.getRequestURI().substring(request.getContextPath().length());
         String method = request.getMethod();
         String auth = request.getHeader("Authorization");
-        // Memory 路由由各控制器校验角色。这里限制现有 Skill API 的外部访问面。
+        // 外部读取与上报路由对所有外部 Agent 公开，仅管理端路由保留管理员权限。
         if (!path.startsWith("/v1/") || path.startsWith("/v1/memory-admin/")
-                || path.startsWith("/v1/memories/") || path.equals("/v1/events/trace") || path.equals("/v1/events/task-context")
-                || path.startsWith("/v1/events/task-context/")
-                || path.equals("/v1/events/decision-summary")
-                || path.equals("/v1/events/experience-completed") || path.equals("/v1/memory-feedback") || access.admin(auth)) {
+                || path.startsWith("/v1/memories/") || path.equals("/v1/events/trace")
+                || path.equals("/v1/events/task-context") || path.startsWith("/v1/events/task-context/")
+                || path.equals("/v1/events/decision-summary") || path.equals("/v1/events/experience-completed")
+                || path.equals("/v1/events/run-completed") || path.equals("/v1/memory-feedback")
+                || externalRoute(method, path) || access.admin(auth)) {
             chain.doFilter(request, response);
             return;
         }
-        if (method.equals("POST") && path.equals("/v1/events/run-completed")) {
-            try {
-                if (access.ingestion(auth) != MemoryAccess.Role.HOST) {
-                    response.sendError(403);
-                    return;
-                }
-            } catch (ResponseStatusException denied) {
-                response.sendError(403);
-                return;
-            }
-        } else if (!access.reader(auth) || !externalRoute(method, path)) {
-            response.sendError(403);
-            return;
-        }
-        chain.doFilter(request, response);
+        response.sendError(403);
     }
 
     private static boolean externalRoute(String method, String path) {

@@ -92,23 +92,17 @@ final class MemoryController {
     }
 
     @PostMapping("/memories/search")
-    List<MemoryPublished.View> search(@RequestHeader(name = "Authorization", required = false) String auth,
-                                      @RequestBody MemoryPublished.Search request) {
-        access.requireReader(auth);
+    List<MemoryPublished.View> search(@RequestBody MemoryPublished.Search request) {
         return published.search(request);
     }
 
     @GetMapping("/memories/{id}/versions/{version}")
-    MemoryPublished.View get(@RequestHeader(name = "Authorization", required = false) String auth,
-                             @PathVariable String id, @PathVariable int version) {
-        access.requireReader(auth);
+    MemoryPublished.View get(@PathVariable String id, @PathVariable int version) {
         return published.get(id, version);
     }
 
     @PostMapping("/memories/search-similar")
-    List<MemorySimilaritySearch.Match> searchSimilar(@RequestHeader(name = "Authorization", required = false) String auth,
-                                                     @RequestBody MemorySimilaritySearch.Request request) {
-        access.requireReader(auth);
+    List<MemorySimilaritySearch.Match> searchSimilar(@RequestBody MemorySimilaritySearch.Request request) {
         return similarity.search(request);
     }
 
@@ -126,9 +120,6 @@ final class MemoryController {
                                   @RequestBody Feedback request) {
         boolean correction = "SOURCE_INVALIDATED".equals(request.kind());
         if (correction) access.requireAdmin(auth);
-        else if (access.ingestion(auth) != MemoryAccess.Role.HOST) {
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN);
-        }
         for (String id : new String[]{request.eventId(), request.traceId(), request.memoryId(), request.validator()}) {
             traceIdentifier(id);
         }

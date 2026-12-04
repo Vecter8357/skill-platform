@@ -169,7 +169,7 @@ final class MemoryBatchProcessor {
     }
 
     private VerifiedSkill verifyScript(MemoryTraceStore.Trace trace, List<MemoryTrace> script, String invocation) {
-        var run = MemorySkillReceipt.resolve(trace, script, invocation, runs, settings.scriptToken());
+        var run = MemorySkillReceipt.resolve(trace, script, invocation, runs);
         if (run == null) return null;
         if (run.status == SkillModels.RunStatus.QUEUED || run.status == SkillModels.RunStatus.RUNNING
                 || run.status == SkillModels.RunStatus.AWAITING_APPROVAL) return null;

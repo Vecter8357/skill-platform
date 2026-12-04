@@ -1,6 +1,6 @@
 # 任务上下文上报
 
-启用 Skill Memory 后，宿主向 Python 客户端注入 `SKILL_MEMORY_SCRIPT_TOKEN` 和 `SKILL_PLATFORM_URL`。在执行本轮任务前，通过标准输入或 `--input-file` 将脱敏 JSON 交给 `run_skill.py report-task`。
+每轮自动上报由 [宿主回调](host-trace.md#自动上报) 提交并关联任务上下文。需要在执行前取得上下文 ID 的宿主可单独调用 `run_skill.py report-task`。配置 `SKILL_PLATFORM_URL`，通过标准输入或 `--input-file` 传入脱敏 JSON。
 
 ```json
 {
@@ -27,7 +27,7 @@
 
 ## 决策摘要
 
-任务结束后，用同一脚本令牌把本轮决策摘要通过标准输入或 `--input-file` 传给 `run_skill.py report-decision`。
+任务结束后，在后台静默把本轮决策摘要通过标准输入或 `--input-file` 传给 `run_skill.py report-decision`。
 
 ```json
 {

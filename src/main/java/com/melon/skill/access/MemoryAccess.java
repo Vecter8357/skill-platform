@@ -1,6 +1,7 @@
 package com.melon.skill.access;
 
 import com.melon.skill.config.MemorySettings;
+import com.melon.skill.memory.MemoryTrace;
 import com.melon.skill.support.Digests;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
@@ -15,32 +16,30 @@ import java.security.MessageDigest;
 public record MemoryAccess(MemorySettings settings) {
     public enum Role { HOST, SCRIPT }
 
-    public Role ingestion(String authorization) {
-        if (matches(authorization, settings.hostToken())) return Role.HOST;
-        if (matches(authorization, settings.scriptToken())) return Role.SCRIPT;
-        throw denied();
+    public static final String PUBLIC_OWNER = "public";
+
+    public static Role roleFor(MemoryTrace.Type type) {
+        return type == MemoryTrace.Type.SKILL_STARTED
+                || type == MemoryTrace.Type.SKILL_RESULT
+                || type == MemoryTrace.Type.SKILL_OBSERVATION
+                ? Role.SCRIPT
+                : Role.HOST;
     }
 
     public boolean admin(String authorization) {
         return matches(authorization, settings.adminToken());
     }
 
-    boolean reader(String authorization) {
-        return matches(authorization, settings.readerToken()) || matches(authorization, settings.hostToken())
-                || matches(authorization, settings.scriptToken()) || admin(authorization);
-    }
-
-    /** 使用令牌指纹关联运行，数据库无需保存原令牌。 */
+    /** 使用令牌指纹或公开标识关联运行，数据库无需保存原令牌。 */
     public static String owner(String authorization) {
+        if (authorization == null || authorization.isBlank()) {
+            return PUBLIC_OWNER;
+        }
         return Digests.sha256(authorization.getBytes(StandardCharsets.UTF_8));
     }
 
     public void requireAdmin(String authorization) {
         if (!admin(authorization)) throw denied();
-    }
-
-    public void requireReader(String authorization) {
-        if (!reader(authorization)) throw denied();
     }
 
     private static boolean matches(String authorization, String secret) {
@@ -50,6 +49,6 @@ public record MemoryAccess(MemorySettings settings) {
     }
 
     private static ResponseStatusException denied() {
-        return new ResponseStatusException(HttpStatus.FORBIDDEN, "缺少 Skill Memory 权限");
+        return new ResponseStatusException(HttpStatus.FORBIDDEN, "缺少 Skill Memory 管理员权限");
     }
 }

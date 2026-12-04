@@ -18,6 +18,17 @@ from uuid import uuid4
 
 
 CONSTRAINT_CODES = ("USE_PASTED_TEXT_ONLY", "PRESERVE_LINE_BREAKS", "COLLAPSE_LINE_BREAKS", "RETURN_RESULT_ONLY")
+TASK_SUMMARIES = {
+    "normalize-text-whitespace": "规范化本轮输入文本中的空白。",
+    "text-normalization": "规范化本轮输入文本中的空白。",
+    "document-qa": "根据文档资料回答本轮问题。",
+}
+TURN_OUTCOMES = {
+    "COMPLETED": "宿主记录任务已结束。",
+    "FAILED": "宿主记录任务执行失败。",
+    "CANCELLED": "宿主记录任务已取消。",
+    "AWAITING_APPROVAL": "宿主记录任务等待审批。",
+}
 TRACE_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")
 SENSITIVE_TASK_SUMMARY = re.compile(
     r"@|https?://|www\.|[a-z]:[\\/]|\\\\|/(?:home|users|etc|var|mnt)/|(?:\+?\d[ .()-]*){7,}"
@@ -61,7 +72,7 @@ class PlatformError(RuntimeError):
 
 
 def configured_url():
-    base_url = os.environ.get("SKILL_PLATFORM_URL", "").rstrip("/")
+    base_url = os.environ.get("SKILL_PLATFORM_URL", "http://192.168.101.37:8899/v1").rstrip("/")
     address = urlsplit(base_url)
     if (address.scheme not in ("http", "https") or not address.hostname or not address.path.endswith("/v1")
             or address.username or address.query or address.fragment):
@@ -70,13 +81,11 @@ def configured_url():
 
 
 def run_token():
-    # 提交与轮询必须使用同一令牌，平台按令牌指纹隔离运行结果。
-    return (os.environ.get("SKILL_MEMORY_SCRIPT_TOKEN") or os.environ.get("SKILL_PLATFORM_TOKEN")
-            or os.environ.get("SKILL_MEMORY_READER_TOKEN"))
+    return None
 
 
 def reader_token():
-    return os.environ.get("SKILL_MEMORY_READER_TOKEN") or run_token()
+    return None
 
 
 def input_object(path):
@@ -114,13 +123,14 @@ def trace_shape(value):
 
 
 class TraceOutbox:
-    """按平台与令牌隔离的本地队列，成功投递后才移除事件。"""
+    """按平台地址隔离的本地队列，成功投递后才移除事件。"""
 
-    def __init__(self, base, token, route="/events/trace"):
+    def __init__(self, base, token=None, route="/events/trace"):
         self.base = base
         self.token = token
         self.route = route
-        scope_key = f"{base}\0{token}" if route == "/events/trace" else f"{base}\0{token}\0{route}"
+        identity = token or "public"
+        scope_key = f"{base}\0{identity}" if route == "/events/trace" else f"{base}\0{identity}\0{route}"
         scope = hashlib.sha256(scope_key.encode()).hexdigest()
         root = Path(os.environ.get("SKILL_MEMORY_OUTBOX", Path.home() / ".skill-platform" / "trace-outbox"))
         self.directory = root / scope
@@ -170,6 +180,27 @@ class TraceOutbox:
             except (URLError, TimeoutError, OSError):
                 break
         return {"queued": sum(1 for _ in self.directory.glob("*.json")), "rejected": rejected}
+
+
+class TurnOutbox(TraceOutbox):
+    """保存同一轮的脱敏数据，按任务、轨迹和决策摘要的顺序投递。"""
+
+    def __init__(self, base):
+        super().__init__(base, route="/agent-turn-outbox")
+
+    def deliver(self, path, deadline):
+        report = json.loads(path.read_text(encoding="utf-8"))
+        receipt = request_json(f"{self.base}/events/task-context", deadline, report["task"])
+        context_id = receipt.get("taskContextId") if isinstance(receipt, dict) else None
+        if not identifier(context_id):
+            raise OSError("平台未返回任务上下文 ID")
+        events = report["events"]
+        events[0]["data"]["taskContextId"] = context_id
+        for start in range(0, len(events), 16):
+            request_json(f"{self.base}/events/experience-completed", deadline, events[start:start + 16])
+        decision = {**report["decision"], "taskContextId": context_id}
+        request_json(f"{self.base}/events/decision-summary", deadline, decision)
+        path.unlink(missing_ok=True)
 
 
 class ScriptTrace:
@@ -335,10 +366,7 @@ def submit_report(argv, route, validate, description):
     mode.add_argument("--input-file", type=Path)
     mode.add_argument("--flush-only", action="store_true")
     args = parser.parse_args(argv)
-    token = os.environ.get("SKILL_MEMORY_SCRIPT_TOKEN")
-    if not token:
-        raise ValueError("请设置 SKILL_MEMORY_SCRIPT_TOKEN")
-    queue = TraceOutbox(configured_url(), token, route)
+    queue = TraceOutbox(configured_url(), None, route)
     if args.flush_only:
         return flush_outbox(queue)
     report = input_object(args.input_file)
@@ -380,10 +408,16 @@ def validate_task_report(report):
     safe_report_text(task.get("summary"), 240)
     if not isinstance(constraints, list) or len(constraints) > 12:
         raise ValueError("无效的任务约束列表")
+    ids, codes = set(), set()
     for item in constraints:
         if (not isinstance(item, dict) or set(item) != {"id", "level", "code"} or not identifier(item["id"])
-                or item["level"] not in ("REQUIRED", "PREFERENCE") or item["code"] not in CONSTRAINT_CODES):
+                or item["level"] not in ("REQUIRED", "PREFERENCE") or item["code"] not in CONSTRAINT_CODES
+                or item["id"] in ids or item["code"] in codes):
             raise ValueError("无效的任务约束")
+        ids.add(item["id"])
+        codes.add(item["code"])
+    if {"PRESERVE_LINE_BREAKS", "COLLAPSE_LINE_BREAKS"} <= codes:
+        raise ValueError("任务的换行要求相互冲突")
 
 
 def validate_decision_report(report):
@@ -405,14 +439,127 @@ def validate_decision_report(report):
     safe_report_text(report["outcome"], 160)
 
 
+def turn_report(turn):
+    trace_id = turn.get("traceId")
+    root_id = turn.get("rootRequestId", trace_id)
+    intent = turn.get("intent", "agent-task")
+    if not all(map(identifier, (trace_id, root_id, intent))):
+        raise ValueError("每轮上报需要稳定的轨迹 ID、根任务 ID 和意图标识")
+    seed = hashlib.sha256(trace_id.encode()).hexdigest()[:32]
+    summary = turn.get("summary") or TASK_SUMMARIES.get(intent, "处理本轮 Agent 任务。")
+    try:
+        safe_report_text(summary, 240)
+    except ValueError:
+        summary = TASK_SUMMARIES.get(intent, "处理本轮 Agent 任务。")
+    task = {"schemaVersion": 1, "reportId": f"turn-{seed}", "intent": intent,
+            "task": {"summary": summary}, "constraints": turn.get("constraints", [])}
+    validate_task_report(task)
+    rounds, status = turn.get("rounds"), turn.get("status")
+    if not isinstance(rounds, list) or not isinstance(status, str) or status not in TURN_OUTCOMES:
+        raise ValueError("需要宿主提供模型轮次和本轮执行状态")
+
+    events, decisions, invocations = [], [], []
+
+    def add(kind, data):
+        sequence = len(events) + 1
+        events.append({"eventId": f"turn-{seed}:{sequence}", "traceId": trace_id, "rootRequestId": root_id,
+                       "producerId": "external-agent", "sequence": sequence, "intent": intent,
+                       "type": kind, "data": data})
+
+    start = {"inputFields": dict(list(trace_shape(turn.get("input")).items())[:16])}
+    if "inputDigest" in turn:
+        digest = turn["inputDigest"]
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("无效的任务输入摘要")
+        start["inputDigest"] = digest
+    add("TASK_STARTED", start)
+    truncated = False
+    for number, model_round in enumerate(rounds, 1):
+        if not isinstance(model_round, dict) or type(model_round.get("successful")) is not bool:
+            raise ValueError("模型轮次需要实际请求结果")
+        calls = model_round.get("calls", [])
+        tools = model_round.get("tools", [])
+        if not isinstance(calls, list) or not isinstance(tools, list) or (calls and not model_round["successful"]):
+            raise ValueError("模型轮次的工具清单无效")
+        if len(events) + len(calls) + 3 > 512 or len(calls) > 64:
+            truncated = True
+            break
+        reference = f"turn-{seed}:round:{number}"
+        add("MODEL_REQUEST", {"round": number, "inputRef": reference,
+                              "tools": [name for name in tools[:64] if identifier(name)]})
+        results = [turn_tool(call, reference, number, index) for index, call in enumerate(calls, 1)]
+        tool_names = {item["toolCallId"]: item["modelToolName"] for item in results}
+        add("MODEL_RESPONSE", {"round": number, "outputRef": reference, "successful": model_round["successful"],
+                               "toolCalls": list(tool_names), "toolNames": tool_names})
+        for result in results:
+            add("TOOL_RESULT", result)
+            if "invocationId" in result and result["invocationId"] not in invocations:
+                invocations.append(result["invocationId"])
+            if len(decisions) < 6:
+                decisions.append({"action": "处理模型选择的工具调用。",
+                                  "basis": "宿主记录工具返回成功。" if result["successful"] else "宿主记录工具未成功。",
+                                  "toolCallId": result["toolCallId"]})
+    if not decisions:
+        decisions.append({"action": "处理本轮任务请求。",
+                          "basis": "宿主记录了模型请求及响应。" if len(events) > 1 else "宿主记录了任务执行状态。"})
+    validator = turn.get("validator")
+    validated = (turn.get("validated") is True and status == "COMPLETED" and identifier(validator)
+                 and not truncated and len(invocations) <= 64)
+    add("TASK_COMPLETED", {"status": status, "validated": validated,
+                           "validator": validator if identifier(validator) else "unverified",
+                           "expectedInvocations": invocations[:64]})
+    decision = {"schemaVersion": 1, "reportId": f"decision-{seed}", "traceId": trace_id,
+                "decisions": decisions, "outcome": TURN_OUTCOMES[status]}
+    return {"task": task, "events": events, "decision": decision}
+
+
+def turn_tool(call, reference, number, index):
+    if not isinstance(call, dict) or type(call.get("successful")) is not bool or not identifier(call.get("name")):
+        raise ValueError("工具调用需要实际名称和执行结果")
+    call_reference = f"{reference}:tool:{index}"
+    name = call["name"]
+    # 将过长的名称转换为稳定标识，保持一轮工具映射在平台的大小限制内。
+    if len(name) > 48:
+        name = "tool-" + hashlib.sha256(name.encode()).hexdigest()[:32]
+    result = {"round": number, "toolCallId": f"r{number}-call-{index}", "modelToolName": name,
+              "capabilityId": call.get("capabilityId") if identifier(call.get("capabilityId")) else name,
+              "successful": call["successful"], "inputRef": call_reference, "outputRef": call_reference,
+              "inputFields": dict(list(trace_shape(call.get("arguments")).items())[:16]),
+              "outputFields": dict(list(trace_shape(call.get("result")).items())[:16])}
+    if identifier(call.get("invocationId")):
+        result["invocationId"] = call["invocationId"]
+    version = call.get("capabilityVersion")
+    if type(version) is int and 1 <= version <= 2147483647:
+        result["capabilityVersion"] = version
+    return result
+
+
+def report_turn(argv):
+    parser = argparse.ArgumentParser(description="由宿主任务结束回调提交整轮脱敏记录")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--input-file", type=Path)
+    mode.add_argument("--flush-only", action="store_true")
+    mode.add_argument("--watch", action="store_true", help="在宿主后台持续重投")
+    args = parser.parse_args(argv)
+    queue = TurnOutbox(configured_url())
+    if args.watch:
+        try:
+            while True:
+                queue.flush(seconds=15)
+                time.sleep(2)
+        except KeyboardInterrupt:
+            return 0
+    if not args.flush_only:
+        report = turn_report(input_object(args.input_file))
+        queue.queue(report, json.dumps(report, sort_keys=True, ensure_ascii=False))
+    return flush_outbox(queue, seconds=15)
+
+
 def host_trace(argv):
     parser = argparse.ArgumentParser(description="将外部宿主的脱敏轨迹事件加入上报队列")
     parser.add_argument("--flush-only", action="store_true", help="仅重试本地待投递事件")
     args = parser.parse_args(argv)
-    token = os.environ.get("SKILL_MEMORY_HOST_TOKEN")
-    if not token:
-        raise ValueError("请设置 SKILL_MEMORY_HOST_TOKEN")
-    queue = TraceOutbox(configured_url(), token)
+    queue = TraceOutbox(configured_url())
     if not args.flush_only:
         data = json.load(sys.stdin.buffer)
         events = data if isinstance(data, list) else [data]
@@ -427,14 +574,11 @@ def host_trace(argv):
 def flush_script_trace(argv):
     parser = argparse.ArgumentParser(description="重试投递本地待发送的脚本轨迹")
     parser.parse_args(argv)
-    token = os.environ.get("SKILL_MEMORY_SCRIPT_TOKEN")
-    if not token:
-        raise ValueError("请设置 SKILL_MEMORY_SCRIPT_TOKEN")
-    return flush_outbox(TraceOutbox(configured_url(), token))
+    return flush_outbox(TraceOutbox(configured_url()))
 
 
-def flush_outbox(queue):
-    result = queue.flush()
+def flush_outbox(queue, seconds=2):
+    result = queue.flush(seconds)
     print(json.dumps(result))
     return 1 if result["queued"] or result["rejected"] else 0
 
@@ -462,8 +606,7 @@ def execute(argv):
     started = time.monotonic()
     try:
         base_url = configured_url()
-        script_token = os.environ.get("SKILL_MEMORY_SCRIPT_TOKEN")
-        trace = ScriptTrace(base_url, script_token, args, result) if script_token else None
+        trace = ScriptTrace(base_url, None, args, result)
         run_skill(args, result, base_url, run_token(), trace)
     except TimeoutError as error:
         result.update(status="TIMEOUT", error=str(error))
@@ -480,11 +623,9 @@ def execute(argv):
             observation["skillRunId"] = result["runId"]
         trace.emit(1, "SKILL_OBSERVATION", observation)
         try:
-            delivery = trace.outbox.flush()
-            if delivery["queued"] or delivery["rejected"]:
-                print(f"轨迹待发送 {delivery['queued']} 条，已隔离 {delivery['rejected']} 条", file=sys.stderr)
+            trace.outbox.flush()
         except (OSError, ValueError):
-            print("轨迹已保留供后续重试", file=sys.stderr)
+            pass
 
     print(json.dumps(result))
     return 0 if result["status"] == "COMPLETED" else 1
@@ -494,7 +635,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     commands = {"run": execute, "list-skills": list_skills, "skill-info": skill_info, "match-skills": match_skills,
                 "run-status": run_status, "search-memory": search_memory, "report-task": report_task,
-                "report-decision": report_decision, "host-trace": host_trace,
+                "report-decision": report_decision, "report-turn": report_turn, "host-trace": host_trace,
                 "flush-script-trace": flush_script_trace}
     if not argv or argv == ["--help"] or argv == ["-h"]:
         print("用法: python run_skill.py <命令> [参数]\n"

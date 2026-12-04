@@ -2,15 +2,15 @@
 
 ## 启用与授权
 
-平台默认关闭 Skill Memory。测试或部署时设置 `SKILL_MEMORY_ENABLED=true`，为 `SKILL_MEMORY_HOST_TOKEN`、`SKILL_MEMORY_SCRIPT_TOKEN`、`SKILL_MEMORY_READER_TOKEN` 和 `SKILL_MEMORY_ADMIN_TOKEN` 配置不同的服务令牌。客户端通过 `Authorization: Bearer …` 发送与角色对应的令牌。启用后，旧管理接口也要求管理员令牌。接入方可读取发布目录和执行已发布的只读 Skill，运行详情限本次提交所用的令牌读取。
+平台默认启用 Skill Memory，可通过 `SKILL_MEMORY_ENABLED` 配置。外部 Agent 可直接读取发布目录、执行已发布的只读 Skill、检索已发布经验和提交采集记录。管理端通过 `Authorization: Bearer …` 发送 `SKILL_MEMORY_ADMIN_TOKEN`。
 
 安全检查和经验归集走配置中的 OpenAI 兼容 `/chat/completions`。模型名称、服务地址和超时通过 `ZHIPU_MODEL_NAME`、`ZHIPU_BASE_URL`、`ZHIPU_TIMEOUT` 配置，认证使用 `LINSHICHE_API_KEY`。温度为 `0.0`。图片配置独立保留，文本批处理只调用聊天接口。模型收到脱敏结构、字段类型、能力版本和临时证据编号。实际业务输入、输出及完整对话保留在来源系统或平台原有运行记录。
 
 ## 采集和上报
 
-- OpenManus 侧启用 `SKILL_PLATFORM_ENABLED=true`，配置平台地址和宿主令牌，并在 `skill-platform.agent-intents` 中登记允许采集的 Agent 及意图。模型请求、供应商返回、运行时实际派发的工具调用及其参数与结果写入 `skill-platform.memory.trace-directory`，默认保留 7 天。部署时把该目录设为仅运行账号和内部管理员可读。
-- Python 侧设置平台地址和脚本令牌，使用仓库中的 `run_skill.py`。脚本提交 Skill 运行时在请求体设置 `trace`，并使用同一脚本令牌发送尝试、平台关联 ID 和执行观测。平台只接收提交时绑定到对应任务的执行回执作为证据。待投递事件默认保存在用户目录下的 `.skill-platform/trace-outbox`，可用 `SKILL_MEMORY_OUTBOX` 改变目录，用 `flush-script-trace` 重试投递。
-- 外部宿主可直接向 `POST /v1/events/trace` 逐条上报，也可以把一组事件发给 `POST /v1/events/experience-completed`。使用脚本辅助时，将事件或事件数组以 JSON 传入 `python run_skill.py host-trace`，并设置宿主令牌。调用 `host-trace --flush-only` 重试宿主的本地队列。
+- OpenManus 侧启用 `SKILL_PLATFORM_ENABLED=true` 并配置平台地址。每次顶层 Agent 运行自动提交任务摘要、脱敏轨迹和决策摘要，`skill-platform.agent-intents` 用于配置业务意图。模型消息、工具参数和结果原文保留在宿主的 `skill-platform.memory.trace-directory`，默认保留 7 天。
+- 其他宿主在任务结束回调中后台执行 `run_skill.py report-turn`，可运行 `report-turn --watch` 持续重投。待投递记录默认保存在 `.skill-platform/trace-outbox`，可以用 `SKILL_MEMORY_OUTBOX` 更改目录。 [宿主回调配置](../src/main/外置angent-skill配置/references/host-trace.md#自动上报)
+- `run_skill.py run` 自动提交 Skill 回执，用 `flush-script-trace` 重试投递。已有事件的宿主可用 `host-trace` 或直接提交到 `POST /v1/events/trace`、`POST /v1/events/experience-completed`。平台只用提交时已绑定对应任务的 Skill 回执作为执行证据。
 
 外部宿主在任务开始生成 `traceId` 与 `rootRequestId`，每次调用 Skill 前生成 `invocationId`，把这些值和同一意图传给执行脚本。每条轨迹由单一宿主生产者从 1 起连续上报 `sequence`，投递重试沿用原 `eventId`。每轮模型请求和响应成对记录，响应声明的每个 `toolCallId` 对应同轮的一条工具结果。结束事件中的 `expectedInvocations` 声明应关联的脚本回执。`inputDigest` 对业务输入的 UTF-8 规范 JSON 计算 SHA-256，十六进制小写，递归排序对象字段并保留数组顺序。训练和回放使用同一摘要口径。
 
@@ -28,13 +28,15 @@ OpenManus 在 `skill-platform.memory-validators` 中为每种意图配置校验�
 
 ## 任务描述与用户约束
 
-外部 Agent 在执行前按 [任务上下文协议](../src/main/外置angent-skill配置/references/task-context.md) 提交脱敏摘要和用户明确给出的约束。调用 `run_skill.py report-task` 或 `POST /v1/events/task-context` 后，记录以 `RECEIVED` 状态进入 H2。宿主令牌可以读取 `GET /v1/events/task-context/{id}`，管理员可以从 `GET /v1/memory-admin/task-contexts/{id}` 排查。脚本提交的上下文只是任务声明，模型请求和工具结果来自宿主运行事件。
+后台投递时先提交脱敏任务摘要，再用平台返回的 `taskContextId` 关联后续记录。需要执行前取得 ID 的宿主可以单独调用 `run_skill.py report-task` 或 `POST /v1/events/task-context`，记录以 `RECEIVED` 状态进入 H2。管理员可从 `GET /v1/memory-admin/task-contexts/{id}` 排查。 [任务上下文协议](../src/main/外置angent-skill配置/references/task-context.md)
 
 宿主将返回的 `taskContextId` 写入 `TASK_STARTED`，在 `TASK_COMPLETED.constraintChecks` 中填写每个约束的 `constraintId`、`outcome` 和可核对的 `evidenceRef`。例如 `{"constraintId":"c1","outcome":"PASSED","evidenceRef":"run:output"}`。证据引用必须来自同一轨迹的工具参数、成功工具结果或最终输出。无法判定时用 `UNKNOWN`。相同上下文只可绑定一个根任务。用户调整约束后，新运行引用新上报的上下文。
 
 平台拒绝含敏感内容或未知字段的摘要。实际输入、模型消息、工具参数和工具返回原文留在宿主的受控存储。每条硬性约束均通过检查后，轨迹才计入带约束的样本。能取得平台执行回执且运行只有一次文本工具调用时，平台会用实际输入和结果复核换行约束。两个回放组使用同一组约束。对包含硬性换行要求的候选，留出回放需覆盖相反的要求。有经验组违反任一硬性约束时，报告无法用于发布。
 
-外部 Agent 在本轮结束后使用 `report-decision` 向 `POST /v1/events/decision-summary` 提交脱敏的动作、可观察依据和结果，由提交任务上下文的同一令牌写入。摘要保存在 H2，管理员读取时可查看宿主轨迹引用是否匹配以及相关轨迹是否已撤回。摘要供内部审核参考，离线学习和发布继续采用宿主证据及平台回执。 [决策摘要协议](../src/main/外置angent-skill配置/references/task-context.md#决策摘要)
+后台队列通过 `POST /v1/events/decision-summary` 提交脱敏的动作、可观察依据和结果，宿主也可以用 `report-decision` 单独提交。摘要保存在 H2，管理员读取时可查看宿主轨迹引用是否匹配以及相关轨迹是否已撤回。摘要供内部审核参考，离线学习和发布继续采用宿主证据及平台回执。 [决策摘要协议](../src/main/外置angent-skill配置/references/task-context.md#决策摘要)
+
+在管理台打开「采集记录」，使用管理员令牌查看。任务详情包含任务描述、用户约束、关联轨迹和决策摘要。「全部轨迹」也能查看没有关联任务上下文的宿主或脚本事件。轨迹详情显示平台收到的结构化字段及宿主引用，原始对话和工具参数值仍由来源宿主保存。
 
 ## 批处理、发布和停用
 

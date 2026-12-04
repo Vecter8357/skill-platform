@@ -9,6 +9,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 
@@ -44,6 +46,7 @@ final class MemoryTraceStore {
                 )
                 """);
         jdbc.execute("CREATE INDEX IF NOT EXISTS memory_inbox_state_idx ON memory_trace_inbox(state, updated_at)");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS memory_inbox_root_idx ON memory_trace_inbox(root_id, updated_at)");
     }
 
     void accept(MemoryTrace event, MemoryAccess.Role role) {
@@ -83,12 +86,12 @@ final class MemoryTraceStore {
         });
     }
 
-    void acceptAll(List<MemoryTrace> events, MemoryAccess.Role role) {
+    void acceptAll(List<MemoryTrace> events) {
         require(events != null && !events.isEmpty() && events.size() <= 128, "轨迹批次超出范围");
         store.transaction(() -> {
             for (MemoryTrace event : events) {
                 require(event != null, "缺少轨迹事件");
-                accept(event, role);
+                accept(event, MemoryAccess.roleFor(event.type()));
             }
             return null;
         });
@@ -107,9 +110,27 @@ final class MemoryTraceStore {
 
     Trace find(String id) {
         return jdbc.query("SELECT trace_id,root_id,intent,revision,state,updated_at FROM memory_trace_inbox WHERE trace_id=?",
-                (row, index) -> new Trace(row.getString(1), row.getString(2), row.getString(3), row.getInt(4),
-                        row.getString(5), row.getTimestamp(6).toInstant()), id)
+                (row, index) -> trace(row), id)
                 .stream().findFirst().orElse(null);
+    }
+
+    List<Trace> recent(int offset, int limit) {
+        return jdbc.query("""
+                SELECT trace_id,root_id,intent,revision,state,updated_at FROM memory_trace_inbox
+                ORDER BY updated_at DESC, trace_id LIMIT ? OFFSET ?
+                """, (row, index) -> trace(row), limit, offset);
+    }
+
+    List<Trace> forTask(String taskId) {
+        return tasks.root(taskId).map(rootId -> jdbc.query("""
+                SELECT t.trace_id,t.root_id,t.intent,t.revision,t.state,t.updated_at,e.payload FROM memory_trace_inbox t
+                JOIN memory_trace_event e ON e.trace_id=t.trace_id AND e.role='HOST' AND e.seq=1
+                WHERE t.root_id=? ORDER BY t.updated_at DESC,t.trace_id
+                """, (row, index) -> {
+            var start = decode(row.getString(7));
+            return start.type() == MemoryTrace.Type.TASK_STARTED && taskId.equals(start.data().path("taskContextId").textValue())
+                    ? trace(row) : null;
+        }, rootId).stream().filter(java.util.Objects::nonNull).distinct().toList()).orElseGet(List::of);
     }
 
     List<Trace> pending(Instant cutoff, int limit) {
@@ -117,8 +138,7 @@ final class MemoryTraceStore {
                 SELECT trace_id,root_id,intent,revision,state,updated_at FROM memory_trace_inbox
                 WHERE state IN ('PENDING','WAITING','RETRY') AND updated_at<=?
                 ORDER BY CASE WHEN state='WAITING' THEN 1 ELSE 0 END, updated_at, trace_id LIMIT ?
-                """, (row, index) -> new Trace(row.getString(1), row.getString(2), row.getString(3), row.getInt(4),
-                row.getString(5), row.getTimestamp(6).toInstant()), java.sql.Timestamp.from(cutoff), limit);
+                """, (row, index) -> trace(row), java.sql.Timestamp.from(cutoff), limit);
     }
 
     boolean state(Trace trace, String state) {
@@ -133,6 +153,11 @@ final class MemoryTraceStore {
 
     private MemoryTrace decode(String value) {
         return store.read(value.getBytes(StandardCharsets.UTF_8), MemoryTrace.class);
+    }
+
+    private static Trace trace(ResultSet row) throws SQLException {
+        return new Trace(row.getString(1), row.getString(2), row.getString(3), row.getInt(4),
+                row.getString(5), row.getTimestamp(6).toInstant());
     }
 
     private static ResponseStatusException conflict() {

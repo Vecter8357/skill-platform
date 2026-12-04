@@ -157,7 +157,7 @@ final class MemoryReplay {
             String invocation = tool.data().path("invocationId").textValue();
             if (invocation == null) continue;
             require(expected.contains(invocation) && observed.add(invocation), "回放脚本调用没有唯一绑定");
-            var run = MemorySkillReceipt.resolve(trace, script, invocation, runs, settings.scriptToken());
+            var run = MemorySkillReceipt.resolve(trace, script, invocation, runs);
             require(run != null, "回放缺少平台执行回执");
             require(run.status == (tool.data().path("successful").asBoolean()
                     ? SkillModels.RunStatus.COMPLETED : SkillModels.RunStatus.FAILED), "回放脚本结果无法与平台运行核对");

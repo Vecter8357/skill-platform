@@ -254,6 +254,34 @@ def regression(base, directory, tokens, wait, live_model, qdrant=None, live_embe
 
     intent = "normalize-text-whitespace"
 
+    private_value = "fixture-only message and tool value"
+    turn = {
+        "traceId": "external-automatic-turn", "status": "COMPLETED",
+        "summary": "Prepare the requested text.", "input": {"text": private_value},
+        "rounds": [{"successful": True, "messages": [private_value], "tools": ["normalize_text"],
+                    "calls": [{"name": "normalize_text", "successful": True, "arguments": {"text": private_value},
+                               "result": {"text": private_value}}]},
+                   {"successful": True, "response": private_value}],
+    }
+    for _ in range(2):
+        assert cli("report-turn", payload=turn) == {"queued": 0, "rejected": 0}
+    trace_records = call(base, "/memory-admin/traces/external-automatic-turn", tokens["admin"])
+    assert [item["event"]["type"] for item in trace_records] == [
+        "TASK_STARTED", "MODEL_REQUEST", "MODEL_RESPONSE", "TOOL_RESULT",
+        "MODEL_REQUEST", "MODEL_RESPONSE", "TASK_COMPLETED",
+    ]
+    task_id = trace_records[0]["event"]["data"]["taskContextId"]
+    task_route = f"/memory-admin/task-contexts/{task_id}"
+    task_detail = call(base, task_route, tokens["admin"])
+    assert task_detail["task"]["summary"] == turn["summary"]
+    assert len(call(base, task_route + "/traces", tokens["admin"])) == 1
+    summaries = call(base, task_route + "/decision-summaries", tokens["admin"])["items"]
+    assert len(summaries) == 1
+    review = call(base, task_route + "/decision-summaries/" + summaries[0]["reportId"], tokens["admin"])
+    assert review["traceStatus"] == "HOST_TRACE_LINKED"
+    assert private_value not in json.dumps([task_detail, trace_records, review])
+    print("PASS: host callback reports one task, sanitized trace and linked decision summary across retries", flush=True)
+
     def report_task(label, code):
         report = {"schemaVersion": 1, "reportId": label, "intent": intent,
                   "task": {"summary": "合并文本空白，并按要求处理换行。", "inputRef": f"{label}:private"},
@@ -280,11 +308,11 @@ def regression(base, directory, tokens, wait, live_model, qdrant=None, live_embe
     assert matched[0]["id"] == skill_id and matched[0]["decision"] == "AUTO"
     quiet = {**env, "SKILL_MEMORY_SCRIPT_TOKEN": "", "SKILL_PLATFORM_TOKEN": tokens["reader"]}
     run = cli("run", skill_id, version, "--automatic", "--intent", intent,
-              "--input-file", input_file, "--wait", 10, configured=quiet)
+              "--trace-id", "automatic-script-run", "--input-file", input_file, "--wait", 10, configured=quiet)
     assert run["status"] == "COMPLETED" and run["output"]["text"] == "联调 release check"
     stored_run = cli("run-status", run["runId"], configured=quiet)
     assert stored_run["automatic"] and stored_run["status"] == "COMPLETED"
-    assert cli("run-status", run["runId"], expected=1)["status"] == "ERROR"
+    assert cli("run-status", run["runId"]) == stored_run
 
     invalid_event = {"eventId": "invalid-cli-host", "traceId": "cli-host", "rootRequestId": "cli-host",
                      "producerId": "host-fixture", "sequence": 1, "type": "TASK_STARTED", "intent": intent,
@@ -319,14 +347,15 @@ def regression(base, directory, tokens, wait, live_model, qdrant=None, live_embe
     description = "把句子中重复的空格合并，并去掉开头和末尾的空白。"
     similar = {"query": description, "allowedCapabilities": [{"id": "text.normalize", "version": 1}]}
     query_cli = ("search-memory", "--query", description, "--capability", "text.normalize", "1")
-    call(base, "/memories/search-similar", payload=similar, expected=403)
     if qdrant:
         assert cli(*query_cli) == []
     else:
-        call(base, "/memories/search-similar", tokens["reader"], similar, expected=503)
+        assert cli(*query_cli, expected=1)["status"] == "ERROR"
     candidates = wait_for_candidates(base, tokens, 1, wait)
     assert len(candidates) == 1 and candidates[0]["skill"]["id"] == skill_id
-    assert {sample["traceId"] for sample in candidates[0]["evidence"]} == {f"script-only-{n}" for n in range(3)}
+    assert {sample["traceId"] for sample in candidates[0]["evidence"]} == {
+        "automatic-script-run", *(f"script-only-{n}" for n in range(3)),
+    }
     call(base, "/events", tokens["reader"], expected=403)
 
     for index in range(4 if task_context else 3):
@@ -388,7 +417,7 @@ def regression(base, directory, tokens, wait, live_model, qdrant=None, live_embe
             assert decision_receipt["status"] == "RECEIVED"
             assert cli("report-decision", payload=report) == decision_receipt
             call(base, "/events/decision-summary", tokens["host"], report, 404)
-            call(base, "/events/decision-summary", tokens["script"], {**report, "outcome": "Different outcome"}, 409)
+            call(base, "/events/decision-summary", payload={**report, "outcome": "Different outcome"}, expected=409)
             assert cli("report-decision", payload={**report, "outcome": "Send mail to alice@example.org"},
                        expected=1)["status"] == "ERROR"
             call(base, decision_route + "/decision-test", tokens["reader"], expected=403)

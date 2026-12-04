@@ -51,6 +51,13 @@ public final class SkillStore {
                         """, (row, number) -> decode(row.getString(1), type), category);
     }
 
+    public <T> List<T> page(String category, int offset, int limit, Class<T> type) {
+        return jdbc.query("""
+                        SELECT payload FROM skill_documents WHERE category=?
+                        ORDER BY created_at DESC, document_id LIMIT ? OFFSET ?
+                        """, (row, number) -> decode(row.getString(1), type), category, limit, offset);
+    }
+
     public <T> List<T> byLifecycle(String category, String stage, int limit, Class<T> type) {
         return jdbc.query("""
                         SELECT payload FROM skill_documents WHERE category=? AND lifecycle=? ORDER BY created_at, document_id LIMIT ?
