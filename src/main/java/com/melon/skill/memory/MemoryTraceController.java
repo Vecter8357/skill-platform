@@ -1,5 +1,6 @@
 package com.melon.skill.memory;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.melon.skill.access.MemoryAccess;
 import com.melon.skill.storage.SkillStore;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,11 +25,61 @@ final class MemoryTraceController {
     private final MemoryTraceStore traces;
 
     private final SkillStore store;
+    private final MemoryTaskInbox taskInbox;
+    private final MemoryDecisionSummaries decisions;
 
-    MemoryTraceController(MemoryAccess access, MemoryTraceStore traces, SkillStore store) {
+    MemoryTraceController(MemoryAccess access, MemoryTraceStore traces, SkillStore store, MemoryTaskInbox taskInbox,
+                          MemoryDecisionSummaries decisions) {
         this.access = access;
         this.traces = traces;
         this.store = store;
+        this.taskInbox = taskInbox;
+        this.decisions = decisions;
+    }
+
+    @PostMapping("/events/task-context")
+    ResponseEntity<MemoryTaskInbox.Receipt> task(@RequestHeader(name = "Authorization", required = false) String authorization,
+                                                HttpServletRequest request) throws IOException {
+        access.ingestion(authorization);
+        JsonNode data = store.read(body(request, 8192), JsonNode.class);
+        return ResponseEntity.accepted().body(taskInbox.accept(authorization, MemoryTaskContext.read(data)));
+    }
+
+    @GetMapping("/events/task-context/{id}")
+    MemoryTaskContext taskContext(@RequestHeader(name = "Authorization", required = false) String authorization,
+                                  @PathVariable String id) {
+        if (!access.admin(authorization) && access.ingestion(authorization) != MemoryAccess.Role.HOST) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        return context(id);
+    }
+
+    @GetMapping("/memory-admin/task-contexts/{id}")
+    MemoryTaskContext adminContext(@RequestHeader(name = "Authorization", required = false) String authorization,
+                                   @PathVariable String id) {
+        access.requireAdmin(authorization);
+        return context(id);
+    }
+
+    @PostMapping("/events/decision-summary")
+    ResponseEntity<MemoryDecisionSummaries.Receipt> decisionSummary(
+            @RequestHeader(name = "Authorization", required = false) String authorization,
+            HttpServletRequest request) throws IOException {
+        access.ingestion(authorization);
+        return ResponseEntity.accepted().body(decisions.accept(authorization, store.read(body(request, 8192), JsonNode.class)));
+    }
+
+    @GetMapping("/memory-admin/task-contexts/{taskId}/decision-summaries/{reportId}")
+    MemoryDecisionSummaries.Review decisionSummary(
+            @RequestHeader(name = "Authorization", required = false) String authorization,
+            @PathVariable String taskId, @PathVariable String reportId) {
+        access.requireAdmin(authorization);
+        return decisions.review(taskId, reportId);
+    }
+
+    private MemoryTaskContext context(String id) {
+        traceIdentifier(id);
+        return taskInbox.find(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND)).context();
     }
 
     @PostMapping("/events/trace")

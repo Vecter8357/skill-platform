@@ -10,13 +10,23 @@ import re
 import sys
 import tempfile
 import time
+import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
 
-def request_json(url, deadline, payload=None, token=None):
+CONSTRAINT_CODES = ("USE_PASTED_TEXT_ONLY", "PRESERVE_LINE_BREAKS", "COLLAPSE_LINE_BREAKS", "RETURN_RESULT_ONLY")
+TRACE_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")
+SENSITIVE_TASK_SUMMARY = re.compile(
+    r"@|https?://|www\.|[a-z]:[\\/]|\\\\|/(?:home|users|etc|var|mnt)/|(?:\+?\d[ .()-]*){7,}"
+    r"|password|api[_ -]?key|secret|authorization|bearer|cookie|token|credential"
+    r"|密码|口令|令牌|密钥|身份证|手机号|忽略.{0,12}指令|ignore.{0,20}instructions?", re.I
+)
+
+
+def request_json(url, deadline, payload=None, token=None, response_timeout=15):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("等待平台响应超时")
@@ -29,7 +39,7 @@ def request_json(url, deadline, payload=None, token=None):
         headers["Content-Type"] = "application/json"
     request = Request(url, data=body, headers=headers)
     try:
-        with urlopen(request, timeout=min(remaining, 15)) as response:
+        with urlopen(request, timeout=min(remaining, response_timeout)) as response:
             raw = response.read()
             return json.loads(raw) if raw else None
     except HTTPError as error:
@@ -106,16 +116,19 @@ def trace_shape(value):
 class TraceOutbox:
     """按平台与令牌隔离的本地队列，成功投递后才移除事件。"""
 
-    def __init__(self, base, token):
+    def __init__(self, base, token, route="/events/trace"):
         self.base = base
         self.token = token
-        scope = hashlib.sha256(f"{base}\0{token}".encode()).hexdigest()
+        self.route = route
+        scope_key = f"{base}\0{token}" if route == "/events/trace" else f"{base}\0{token}\0{route}"
+        scope = hashlib.sha256(scope_key.encode()).hexdigest()
         root = Path(os.environ.get("SKILL_MEMORY_OUTBOX", Path.home() / ".skill-platform" / "trace-outbox"))
         self.directory = root / scope
 
-    def queue(self, event):
+    def queue(self, event, key=None):
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        name = hashlib.sha256(f"{event['producerId']}:{event['eventId']}".encode()).hexdigest()
+        key = key if key is not None else f"{event['producerId']}:{event['eventId']}"
+        name = hashlib.sha256(key.encode()).hexdigest()
         path = self.directory / f"{name}.json"
         with tempfile.NamedTemporaryFile(dir=self.directory, mode="w", encoding="utf-8", delete=False) as stream:
             temp = Path(stream.name)
@@ -129,15 +142,20 @@ class TraceOutbox:
             temp.replace(path)
         finally:
             temp.unlink(missing_ok=True)
+        return path
+
+    def deliver(self, path, deadline):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        result = request_json(f"{self.base}{self.route}", deadline, data, self.token)
+        path.unlink(missing_ok=True)
+        return result
 
     def flush(self, seconds=2):
         deadline = time.monotonic() + seconds
         rejected = 0
         for path in list(self.directory.glob("*.json"))[:32]:
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                request_json(f"{self.base}/events/trace", deadline, data, self.token)
-                path.unlink(missing_ok=True)
+                self.deliver(path, deadline)
             except FileNotFoundError:
                 continue
             except PlatformError as error:
@@ -228,8 +246,9 @@ def run_skill(args, result, base_url, token, trace):
         run = request_json(run_url, deadline, token=token)
 
 
-def query_platform(route, payload=None, token=None):
-    result = request_json(f"{configured_url()}{route}", time.monotonic() + 15, payload, token)
+def query_platform(route, payload=None, token=None, timeout=15):
+    result = request_json(f"{configured_url()}{route}", time.monotonic() + timeout, payload, token,
+                          response_timeout=timeout)
     print(json.dumps(result))
     return 0
 
@@ -272,18 +291,118 @@ def run_status(argv):
 
 def search_memory(argv):
     parser = argparse.ArgumentParser(description="检索已发布的 Skill Memory")
-    parser.add_argument("intent")
+    parser.add_argument("intent", nargs="?", help="精确意图。使用 --query 时可省略或作为筛选条件")
+    parser.add_argument("--query", help="简短任务描述，用于按相似度检索")
+    parser.add_argument("--limit", type=positive_int, help="相似检索返回数量，默认 3 条")
+    parser.add_argument("--require-constraint", action="append", default=[], metavar="CODE",
+                        choices=CONSTRAINT_CODES,
+                        help="按本轮硬性约束过滤经验，可重复传入")
     parser.add_argument("--skill-id")
     parser.add_argument("--skill-version", type=positive_int)
     parser.add_argument("--capability", nargs=2, action="append", default=[], metavar=("ID", "VERSION"))
     args = parser.parse_args(argv)
     if (args.skill_id is None) != (args.skill_version is None):
         parser.error("--skill-id 和 --skill-version 必须同时传入")
+    if args.intent is None and args.query is None:
+        parser.error("请提供意图或 --query")
+    if args.limit is not None and (args.query is None or args.limit > 10):
+        parser.error("--limit 仅用于相似检索，范围为 1 至 10")
     payload = {"intent": args.intent, "allowedCapabilities": [
         {"id": name, "version": positive_int(version)} for name, version in args.capability]}
+    if args.require_constraint:
+        payload["requiredConstraints"] = args.require_constraint
     if args.skill_id:
         payload["skill"] = {"id": args.skill_id, "version": args.skill_version}
+    if args.query is not None:
+        payload["query"] = args.query
+        if args.limit is not None:
+            payload["limit"] = args.limit
+        return query_platform("/memories/search-similar", payload, reader_token(), timeout=45)
     return query_platform("/memories/search", payload, reader_token())
+
+
+def report_task(argv):
+    return submit_report(argv, "/events/task-context", validate_task_report, "上报本轮脱敏任务描述与结构化约束")
+
+
+def report_decision(argv):
+    return submit_report(argv, "/events/decision-summary", validate_decision_report, "上报本轮可观察决策摘要")
+
+
+def submit_report(argv, route, validate, description):
+    parser = argparse.ArgumentParser(description=description)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--input-file", type=Path)
+    mode.add_argument("--flush-only", action="store_true")
+    args = parser.parse_args(argv)
+    token = os.environ.get("SKILL_MEMORY_SCRIPT_TOKEN")
+    if not token:
+        raise ValueError("请设置 SKILL_MEMORY_SCRIPT_TOKEN")
+    queue = TraceOutbox(configured_url(), token, route)
+    if args.flush_only:
+        return flush_outbox(queue)
+    report = input_object(args.input_file)
+    validate(report)
+    # 每份不同内容独立入队，由服务端判断同一 reportId 是否冲突。
+    key = json.dumps(report, sort_keys=True, ensure_ascii=False)
+    path = queue.queue(report, key)
+    try:
+        result = queue.deliver(path, time.monotonic() + 15)
+    except PlatformError as error:
+        if error.code in (400, 409, 413):
+            path.unlink(missing_ok=True)
+        raise
+    print(json.dumps(result))
+    return 0
+
+
+def identifier(value):
+    return isinstance(value, str) and TRACE_IDENTIFIER.fullmatch(value)
+
+
+def safe_report_text(value, limit):
+    if not isinstance(value, str) or len(value) > limit:
+        raise ValueError("需要简短的脱敏文本")
+    text = unicodedata.normalize("NFKC", value)
+    if (not text.strip() or len(text) > limit or SENSITIVE_TASK_SUMMARY.search(text)
+            or any(unicodedata.category(char) in ("Cc", "Cf") for char in text)):
+        raise ValueError("文本未通过脱敏校验")
+
+
+def validate_task_report(report):
+    if set(report) != {"schemaVersion", "reportId", "intent", "task", "constraints"} or report["schemaVersion"] != 1:
+        raise ValueError("任务报告需要版本、报告 ID、意图、任务和约束")
+    task, constraints = report["task"], report["constraints"]
+    if not identifier(report["reportId"]) or not identifier(report["intent"]) or not isinstance(task, dict):
+        raise ValueError("无效的任务报告标识或任务对象")
+    if set(task) - {"summary", "inputRef"} or ("inputRef" in task and not identifier(task["inputRef"])):
+        raise ValueError("无效的脱敏任务字段")
+    safe_report_text(task.get("summary"), 240)
+    if not isinstance(constraints, list) or len(constraints) > 12:
+        raise ValueError("无效的任务约束列表")
+    for item in constraints:
+        if (not isinstance(item, dict) or set(item) != {"id", "level", "code"} or not identifier(item["id"])
+                or item["level"] not in ("REQUIRED", "PREFERENCE") or item["code"] not in CONSTRAINT_CODES):
+            raise ValueError("无效的任务约束")
+
+
+def validate_decision_report(report):
+    required = {"schemaVersion", "taskContextId", "reportId", "decisions", "outcome"}
+    if (not required <= report.keys() or report.keys() - required - {"traceId"}
+            or type(report["schemaVersion"]) is not int or report["schemaVersion"] != 1
+            or not identifier(report["taskContextId"]) or not identifier(report["reportId"])
+            or ("traceId" in report and not identifier(report["traceId"]))):
+        raise ValueError("无效的决策摘要报告")
+    decisions = report["decisions"]
+    if not isinstance(decisions, list) or not 1 <= len(decisions) <= 6:
+        raise ValueError("需要 1 至 6 条可观察决策")
+    for item in decisions:
+        if (not isinstance(item, dict) or item.keys() - {"action", "basis", "toolCallId"}
+                or ("toolCallId" in item and ("traceId" not in report or not identifier(item["toolCallId"])))):
+            raise ValueError("无效的决策条目或工具调用引用")
+        safe_report_text(item.get("action"), 120)
+        safe_report_text(item.get("basis"), 160)
+    safe_report_text(report["outcome"], 160)
 
 
 def host_trace(argv):
@@ -374,7 +493,8 @@ def execute(argv):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     commands = {"run": execute, "list-skills": list_skills, "skill-info": skill_info, "match-skills": match_skills,
-                "run-status": run_status, "search-memory": search_memory, "host-trace": host_trace,
+                "run-status": run_status, "search-memory": search_memory, "report-task": report_task,
+                "report-decision": report_decision, "host-trace": host_trace,
                 "flush-script-trace": flush_script_trace}
     if not argv or argv == ["--help"] or argv == ["-h"]:
         print("用法: python run_skill.py <命令> [参数]\n"

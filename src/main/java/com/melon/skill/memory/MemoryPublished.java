@@ -12,9 +12,11 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import static com.melon.skill.memory.MemoryRecords.*;
+import static com.melon.skill.memory.MemoryTaskContext.Code;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.support.Checks.traceIdentifier;
 
@@ -23,9 +25,13 @@ import static com.melon.skill.support.Checks.traceIdentifier;
 final class MemoryPublished {
     record PublicRule(String condition, String action) {}
     record View(String id, int version, String intent, SkillModels.Ref skill, String summary,
-                List<PublicRule> rules, String validation, String fallback, int evidenceCount) {}
+                List<PublicRule> rules, String validation, String fallback, int evidenceCount, List<Code> verifiedConstraints) {
+        View {
+            verifiedConstraints = verifiedConstraints == null ? List.of() : List.copyOf(verifiedConstraints);
+        }
+    }
     record Review(boolean replayPassed, String evaluationRef) {}
-    record Search(String intent, SkillModels.Ref skill, Set<CapabilityRef> allowedCapabilities) {}
+    record Search(String intent, SkillModels.Ref skill, Set<CapabilityRef> allowedCapabilities, Set<Code> requiredConstraints) {}
     private record Release(View view, String candidateId, String evaluationRef, Set<CapabilityRef> capabilities) {}
 
     private final JdbcTemplate jdbc;
@@ -34,15 +40,17 @@ final class MemoryPublished {
     private final SkillRegistry registry;
     private final SkillCapabilities capabilities;
     private final MemoryReplay replay;
+    private final MemoryVectorQueue vectorQueue;
 
     MemoryPublished(JdbcTemplate jdbc, SkillStore store, MemoryWorkStore work, SkillRegistry registry,
-                    SkillCapabilities capabilities, MemoryReplay replay) {
+                    SkillCapabilities capabilities, MemoryReplay replay, MemoryVectorQueue vectorQueue) {
         this.jdbc = jdbc;
         this.store = store;
         this.work = work;
         this.registry = registry;
         this.capabilities = capabilities;
         this.replay = replay;
+        this.vectorQueue = vectorQueue;
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS memory_published (
                     memory_id VARCHAR(68) NOT NULL, version INTEGER NOT NULL, intent VARCHAR(120) NOT NULL,
@@ -65,25 +73,31 @@ final class MemoryPublished {
             List<Release> previous = jdbc.query("SELECT payload FROM memory_published WHERE candidate_id=?",
                     (rs, index) -> decode(rs.getString(1)), candidateId);
             if (!previous.isEmpty() && review.evaluationRef().equals(previous.getFirst().evaluationRef())) {
+                require(reviewCurrent(previous.getFirst()), "经验回放证据已变更，需要重新评估");
                 return previous.getFirst().view();
             }
             MemoryReplay.Report evaluation = replay.report(review.evaluationRef());
             require(evaluation != null && evaluation.passed() && candidateId.equals(evaluation.candidateId()),
                     "没有与候选版本关联的通过记录");
             require(replay.current(evaluation), "回放证据已变更，需要重新评估");
-            if (!previous.isEmpty()) return previous.getFirst().view();
+            if (!previous.isEmpty()) {
+                require(reviewCurrent(previous.getFirst()), "已发布版本的回放证据失效，需要重新生成候选");
+                return previous.getFirst().view();
+            }
             String id = "mem-" + candidate.group();
             Integer version = jdbc.queryForObject("SELECT COALESCE(MAX(version),0)+1 FROM memory_published WHERE memory_id=?",
                     Integer.class, id);
             Draft draft = candidate.draft();
             View view = new View(id, version, candidate.intent(), candidate.skill(), draft.summary(),
                     draft.rules().stream().map(rule -> new PublicRule(rule.condition(), rule.action())).toList(),
-                    draft.validation(), draft.fallback(), candidate.evidence().size());
+                    draft.validation(), draft.fallback(), candidate.evidence().size(),
+                    candidate.requiredConstraints().stream().sorted().toList());
             jdbc.update("UPDATE memory_published SET active=FALSE WHERE memory_id=?", id);
             jdbc.update("INSERT INTO memory_published (memory_id,version,intent,candidate_id,active,payload) VALUES(?,?,?,?,TRUE,?)",
                     id, version, candidate.intent(), candidate.id(),
                     new String(store.bytes(new Release(view, candidate.id(), review.evaluationRef(), candidate.capabilities())),
                             StandardCharsets.UTF_8));
+            vectorQueue.changed(id);
             return view;
         });
     }
@@ -96,7 +110,11 @@ final class MemoryPublished {
 
     void disable(String id, int version) {
         traceIdentifier(id);
-        if (jdbc.update("UPDATE memory_published SET active=FALSE WHERE memory_id=? AND version=?", id, version) != 1) throw missing();
+        store.transaction(() -> {
+            if (jdbc.update("UPDATE memory_published SET active=FALSE WHERE memory_id=? AND version=?", id, version) != 1) throw missing();
+            vectorQueue.changed(id);
+            return null;
+        });
     }
 
     View activate(String id, int version) {
@@ -106,8 +124,10 @@ final class MemoryPublished {
         require(candidate != null && compatible(candidate), "经验依赖的能力契约已变化");
         return store.transaction(() -> {
             require(candidate.evidence().stream().allMatch(work::current), "经验来源已变化，需要重新评估");
+            require(reviewCurrent(release), "经验回放证据已变更，需要重新评估");
             jdbc.update("UPDATE memory_published SET active=FALSE WHERE memory_id=?", id);
             jdbc.update("UPDATE memory_published SET active=TRUE WHERE memory_id=? AND version=?", id, version);
+            vectorQueue.changed(id);
             return release.view();
         });
     }
@@ -125,6 +145,10 @@ final class MemoryPublished {
         return candidate != null && candidate.evidence().stream().anyMatch(sample -> sample.traceId().equals(traceId));
     }
 
+    Optional<View> indexable(String id, int version) {
+        return findRelease(id, version, true).filter(this::available).map(Release::view);
+    }
+
     void requireRelease(String id, int version) {
         released(id, version, false);
     }
@@ -132,23 +156,54 @@ final class MemoryPublished {
     List<View> search(Search request) {
         require(request != null, "缺少经验检索参数");
         traceIdentifier(request.intent());
-        Set<CapabilityRef> allowed = request.allowedCapabilities() == null ? Set.of() : request.allowedCapabilities();
+        Set<CapabilityRef> allowed = validCapabilities(request.allowedCapabilities());
+        Set<Code> required = validRequirements(request.requiredConstraints());
+        return jdbc.query("SELECT payload FROM memory_published WHERE intent=? AND active=TRUE ORDER BY version DESC,memory_id LIMIT 40",
+                        (rs, index) -> decode(rs.getString(1)), request.intent()).stream()
+                .filter(item -> visible(item, request.skill(), allowed, required))
+                .limit(3).map(Release::view).toList();
+    }
+
+    static Set<CapabilityRef> validCapabilities(Set<CapabilityRef> capabilities) {
+        Set<CapabilityRef> allowed = capabilities == null ? Set.of() : capabilities;
         require(allowed.size() <= 128, "可用能力列表过大");
         for (CapabilityRef ref : allowed) {
             require(ref != null && ref.version() > 0, "缺少能力版本");
             traceIdentifier(ref.id());
         }
-        return jdbc.query("SELECT payload FROM memory_published WHERE intent=? AND active=TRUE ORDER BY version DESC,memory_id LIMIT 40",
-                        (rs, index) -> decode(rs.getString(1)), request.intent()).stream()
-                .filter(item -> java.util.Objects.equals(item.view().skill(), request.skill()))
-                .filter(item -> allowed.containsAll(item.capabilities()))
-                .filter(this::available)
-                .limit(3).map(Release::view).toList();
+        return allowed;
+    }
+
+    static Set<Code> validRequirements(Set<Code> required) {
+        if (required == null) return Set.of();
+        require(required.stream().noneMatch(java.util.Objects::isNull) && !MemoryTaskEvidence.conflict(required, required),
+                "任务检索约束无效或相互冲突");
+        return required;
+    }
+
+    Optional<View> searchHit(MemoryVectorIndex.Hit hit, String intent, SkillModels.Ref skill, Set<CapabilityRef> allowed,
+                             Set<Code> required) {
+        return findRelease(hit.id(), hit.version(), true)
+                .filter(item -> intent == null || intent.equals(item.view().intent()))
+                .filter(item -> visible(item, skill, allowed, required)).map(Release::view);
+    }
+
+    private boolean visible(Release item, SkillModels.Ref skill, Set<CapabilityRef> allowed, Set<Code> required) {
+        return java.util.Objects.equals(item.view().skill(), skill)
+                && allowed.containsAll(item.capabilities())
+                && item.view().verifiedConstraints().containsAll(required) && available(item);
     }
 
     private boolean available(Release release) {
         Candidate candidate = work.get(release.candidateId());
-        return candidate != null && candidate.evidence().stream().allMatch(work::current) && compatible(candidate);
+        return candidate != null && candidate.evidence().stream().allMatch(work::current) && reviewCurrent(release)
+                && compatible(candidate);
+    }
+
+    private boolean reviewCurrent(Release release) {
+        if (release.view().verifiedConstraints().isEmpty()) return true;
+        var report = replay.report(release.evaluationRef());
+        return report != null && replay.current(report);
     }
 
     private boolean compatible(Candidate candidate) {
@@ -164,8 +219,12 @@ final class MemoryPublished {
     }
 
     private Release released(String id, int version, boolean activeOnly) {
+        return findRelease(id, version, activeOnly).orElseThrow(MemoryPublished::missing);
+    }
+
+    private Optional<Release> findRelease(String id, int version, boolean activeOnly) {
         return jdbc.query("SELECT payload FROM memory_published WHERE memory_id=? AND version=? AND (?=FALSE OR active=TRUE)",
-                (rs, index) -> decode(rs.getString(1)), id, version, activeOnly).stream().findFirst().orElseThrow(MemoryPublished::missing);
+                (rs, index) -> decode(rs.getString(1)), id, version, activeOnly).stream().findFirst();
     }
 
     private Release decode(String payload) {

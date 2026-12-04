@@ -50,8 +50,48 @@ class SkillMemoryTest {
     @Autowired MemoryModel model;
     @Autowired SkillRuns runs;
     @Autowired SkillRegistry registry;
+    @Autowired MemoryTaskInbox tasks;
     private static final AtomicInteger MODEL_CALLS = new AtomicInteger();
     private static final HttpServer MODEL = fixture();
+
+    @Test
+    void acceptsVersionedTaskContextWithoutPromotingScriptClaims() throws Exception {
+        String body = """
+                {"schemaVersion":1,"reportId":"task-report","intent":"normalize-text-whitespace",
+                 "task":{"summary":"合并粘贴文本中的重复空格。","inputRef":"local-input"},
+                 "constraints":[{"id":"c1","level":"REQUIRED","code":"USE_PASTED_TEXT_ONLY"}]}
+                """;
+        var endpoint = "/v1/events/task-context";
+        var first = http.perform(post(endpoint).header("Authorization", "Bearer script-test")
+                .contentType("application/json").content(body)).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("RECEIVED")).andReturn();
+        String id = json.readTree(first.getResponse().getContentAsByteArray()).path("taskContextId").asText();
+        http.perform(post(endpoint).header("Authorization", "Bearer script-test").contentType("application/json").content(body))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.taskContextId").value(id));
+        http.perform(post(endpoint).header("Authorization", "Bearer script-test").contentType("application/json")
+                .content(body.replace("重复空格", "连续空格"))).andExpect(status().isConflict());
+        http.perform(post(endpoint).header("Authorization", "Bearer reader-test").contentType("application/json").content(body))
+                .andExpect(status().isForbidden());
+        for (String invalid : List.of(body.replace("local-input", "a/b.txt"), body.replace("合并粘贴文本中的重复空格。", "alice@example.org"),
+                body.replace("\"schemaVersion\":1", "\"schemaVersion\":1,\"validated\":true"))) {
+            http.perform(post(endpoint).header("Authorization", "Bearer script-test").contentType("application/json")
+                    .content(invalid)).andExpect(status().isBadRequest());
+        }
+        assertThat(traces.find(id)).isNull();
+        http.perform(get(endpoint + "/{id}", id).header("Authorization", "Bearer host-test"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.constraints[0].code").value("USE_PASTED_TEXT_ONLY"));
+        http.perform(get(endpoint + "/{id}", id).header("Authorization", "Bearer script-test"))
+                .andExpect(status().isForbidden());
+        var start = event("linked-report", 1, "TASK_STARTED", Map.of("taskContextId", id));
+        byte[] trace = json.writeValueAsBytes(start);
+        http.perform(post("/v1/events/trace").header("Authorization", "Bearer script-test").contentType("application/json").content(trace))
+                .andExpect(status().isBadRequest());
+        submit(start);
+        http.perform(post("/v1/events/trace").header("Authorization", "Bearer host-test").contentType("application/json")
+                .content(json.writeValueAsBytes(event("other-root", 1, "TASK_STARTED", Map.of("taskContextId", id)))))
+                .andExpect(status().isConflict());
+        assertThat(traces.find("other-root")).isNull();
+    }
 
     @DynamicPropertySource
     static void setup(DynamicPropertyRegistry registry) {
@@ -171,7 +211,7 @@ class SkillMemoryTest {
             var configured = new MemorySettings(true, settings.hostToken(), settings.scriptToken(), settings.readerToken(),
                     settings.adminToken(), Map.of(intent, "text-normalize-v1"), limit, 25,
                     java.time.Duration.ZERO, settings.incompleteAfter());
-            var processor = new MemoryBatchProcessor(configured, store, traces, work, model, runs, registry);
+            var processor = new MemoryBatchProcessor(configured, store, traces, work, model, runs, registry, tasks);
             for (int n = 1; n <= limit; n++) {
                 String trace = intent + "-" + n;
                 sample(trace, trace, intent, true);

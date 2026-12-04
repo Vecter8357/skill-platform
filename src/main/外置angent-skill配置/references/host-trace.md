@@ -14,11 +14,13 @@
 
 | 事件 | `data` 字段 |
 | --- | --- |
-| `TASK_STARTED` | `inputDigest`、可选 `inputFields` 和 `memoryVersions`。摘要使用递归排序对象键、保留数组顺序、去除格式空白的 UTF-8 JSON 的 SHA-256 小写十六进制值。 |
+| `TASK_STARTED` | `inputDigest`、可选 `inputFields`、`memoryVersions` 和 `taskContextId`。摘要使用递归排序对象键、保留数组顺序、去除格式空白的 UTF-8 JSON 的 SHA-256 小写十六进制值。 |
 | `MODEL_REQUEST` | `round`、`inputRef`、可选 `tools` |
 | `MODEL_RESPONSE` | `round`、`outputRef`、`successful`、实际派发的 `toolCalls` 和 `toolNames`，后者按调用 ID 映射模型工具名。无工具时传空数组和空对象。 |
 | `TOOL_RESULT` | `round`、`toolCallId`、`modelToolName`、`capabilityId`、`capabilityVersion`、`successful`。调用脚本时带 `invocationId`。可带脱敏后的字段类型、参数来源和输入输出引用。 |
-| `TASK_COMPLETED` | `status`、`validated`、`validator`、`expectedInvocations`。使用平台为该意图配置的校验器，例如 `text-normalize-v1`。只在实际业务校验通过时设置 `validated=true`。 |
+| `TASK_COMPLETED` | `status`、`validated`、`validator`、`expectedInvocations`，关联任务上下文时还可提交 `constraintChecks`。使用平台为该意图配置的校验器，例如 `text-normalize-v1`。只在实际业务校验通过时设置 `validated=true`。 |
+
+宿主在实际运行的 `TASK_STARTED` 中关联 `report-task` 返回的 `taskContextId`。上下文首次绑定后只属于一个根任务，同一根任务的重试可以复用。收到用户的新要求后，为后续运行上报新上下文。OpenManus 的 Agent 运行请求可传入 `skillTaskContextId`，由宿主用宿主令牌读取已提交的约束。
 
 平台离线合并两边的轨迹。宿主提供逐轮证据，平台运行记录验证脚本回执。经验候选由管理员审核发布，外部 Skill 用 `search-memory` 读取正式发布的经验。
 

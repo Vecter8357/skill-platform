@@ -34,6 +34,28 @@ skill-platform:
     validators:
       normalize-text-whitespace: text-normalize-v1
       document-qa: document-citations-v1
+    vector-store:
+      provider: ${SKILL_MEMORY_VECTOR_STORE_PROVIDER:disabled}
+      poll-ms: ${SKILL_MEMORY_VECTOR_POLL_MS:2000}
+      recheck: ${SKILL_MEMORY_VECTOR_RECHECK:60s}
+      retry-delay: ${SKILL_MEMORY_VECTOR_RETRY_DELAY:10s}
+      min-score: ${SKILL_MEMORY_VECTOR_MIN_SCORE:0.45}
+      embedding:
+        url: ${SKILL_MEMORY_EMBEDDING_URL:${SKILL_EMBEDDING_URL:https://api.siliconflow.cn/v1/embeddings}}
+        model: ${SKILL_MEMORY_EMBEDDING_MODEL:${SKILL_EMBEDDING_MODEL:BAAI/bge-m3}}
+        api-key: ${SKILL_MEMORY_EMBEDDING_KEY:${GJLD_EMBEDDING:}}
+        timeout: ${SKILL_MEMORY_EMBEDDING_TIMEOUT:8s}
+      qdrant:
+        host: ${QDRANT_HOST:localhost}
+        port: ${QDRANT_GRPC_PORT:6334}
+        use-tls: ${QDRANT_USE_TLS:false}
+        api-key: ${SKILL_MEMORY_QDRANT_API_KEY:${QDRANT_API_KEY:}}
+        collection-name: ${SKILL_MEMORY_QDRANT_COLLECTION:skill_memory_published_bge_m3_v1}
+        dimension: ${SKILL_MEMORY_QDRANT_DIMENSION:1024}
+        distance: ${SKILL_MEMORY_QDRANT_DISTANCE:COSINE}
+        on-disk: ${SKILL_MEMORY_QDRANT_ON_DISK:false}
+        auto-create-collection: ${SKILL_MEMORY_QDRANT_AUTO_CREATE_COLLECTION:true}
+        timeout: ${QDRANT_TIMEOUT:10s}
     model:
       api-key: ${LINSHICHE_API_KEY:magpie}
       model-name: ${ZHIPU_MODEL_NAME:codex/gpt-6.2-sol}

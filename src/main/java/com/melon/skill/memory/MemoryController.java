@@ -2,11 +2,14 @@ package com.melon.skill.memory;
 
 import com.melon.skill.access.MemoryAccess;
 import com.melon.skill.storage.SkillStore;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.task.TaskExecutor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -24,9 +27,12 @@ final class MemoryController {
     private final TaskExecutor executor;
     private final MemoryTraceStore traces;
     private final SkillStore store;
+    private final MemorySimilaritySearch similarity;
+    private final ObjectProvider<MemoryVectorWorker> vectorWorker;
 
     MemoryController(MemoryAccess access, MemoryWorkStore work, MemoryPublished published, MemoryBatchProcessor batch,
-                     @Qualifier("applicationTaskExecutor") TaskExecutor executor, MemoryTraceStore traces, SkillStore store) {
+                     @Qualifier("applicationTaskExecutor") TaskExecutor executor, MemoryTraceStore traces, SkillStore store,
+                     MemorySimilaritySearch similarity, ObjectProvider<MemoryVectorWorker> vectorWorker) {
         this.access = access;
         this.work = work;
         this.published = published;
@@ -34,6 +40,8 @@ final class MemoryController {
         this.executor = executor;
         this.traces = traces;
         this.store = store;
+        this.similarity = similarity;
+        this.vectorWorker = vectorWorker;
     }
 
     @PostMapping("/memory-admin/batches")
@@ -95,6 +103,22 @@ final class MemoryController {
                              @PathVariable String id, @PathVariable int version) {
         access.requireReader(auth);
         return published.get(id, version);
+    }
+
+    @PostMapping("/memories/search-similar")
+    List<MemorySimilaritySearch.Match> searchSimilar(@RequestHeader(name = "Authorization", required = false) String auth,
+                                                     @RequestBody MemorySimilaritySearch.Request request) {
+        access.requireReader(auth);
+        return similarity.search(request);
+    }
+
+    @PostMapping("/memory-admin/vector-index/rebuild")
+    ResponseEntity<Void> rebuildVectorIndex(@RequestHeader(name = "Authorization", required = false) String auth) {
+        access.requireAdmin(auth);
+        var worker = vectorWorker.getIfAvailable();
+        if (worker == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Skill Memory 向量检索未启用");
+        worker.requestRebuild();
+        return ResponseEntity.accepted().build();
     }
 
     @PostMapping("/memory-feedback")

@@ -24,7 +24,7 @@ final class MemoryRecords {
         }
     }
     record Sample(String group, String root, String traceId, int traceRevision, String intent, SkillModels.Ref skill,
-                  List<Step> steps, List<String> skillRunIds, String inputDigest) {
+                  List<Step> steps, List<String> skillRunIds, String inputDigest, MemoryTaskEvidence taskEvidence) {
         Sample {
             skillRunIds = skillRunIds == null ? List.of() : List.copyOf(skillRunIds);
         }
@@ -32,5 +32,10 @@ final class MemoryRecords {
     record Rule(String condition, String action, List<String> evidence) {}
     record Draft(Boolean safe, String summary, List<Rule> rules, String validation, String fallback) {}
     record Candidate(String id, String group, String intent, SkillModels.Ref skill, Set<CapabilityRef> capabilities,
-                     List<Sample> evidence, Draft draft) {}
+                     List<Sample> evidence, Draft draft) {
+        Set<MemoryTaskContext.Code> requiredConstraints() {
+            MemoryTaskEvidence task = evidence.getFirst().taskEvidence();
+            return task == null ? Set.of() : task.required();
+        }
+    }
 }

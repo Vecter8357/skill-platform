@@ -110,7 +110,16 @@ $skill = $versions[0].definition
 
 `skill-info` 显示版本契约，`match-skills` 根据业务输入返回候选，`run-status` 用原执行令牌查询运行。平台匹配为 `AUTO` 时，可给 `run` 添加 `--automatic --intent <意图>`。执行超时后，使用已有 `runId` 查询，或保留原请求 ID 和参数重试。输出结果包含实际 `status`、`runId` 和 `output`。
 
-Skill Memory 启用后可用 `search-memory` 检索已发布经验。脚本观测和逐轮宿主事件的关联规则见 [宿主轨迹接入](src/main/外置angent-skill配置/references/host-trace.md)。
+启用 Skill Memory 后，按任务上下文协议准备 `task-context.json`，用脚本令牌上报本轮脱敏任务描述和用户约束。将返回的 `taskContextId` 交给宿主，宿主在 `TASK_STARTED` 中绑定本轮实际轨迹，并通过 `host-trace` 或轨迹 API 上报。 [任务上下文协议](src/main/外置angent-skill配置/references/task-context.md) · [宿主轨迹接入](src/main/外置angent-skill配置/references/host-trace.md)
+
+```powershell
+python $script report-task --input-file ./task-context.json
+python $script search-memory normalize-text-whitespace --capability text.normalize 1 --require-constraint COLLAPSE_LINE_BREAKS
+```
+
+检索时为每项硬性要求传入 `--require-constraint <CODE>`。平台只返回已验证这些约束且来源仍有效的正式经验。启用 Qdrant 后，可追加 `--query '将文本换行和重复空格折叠成单个空格'` 按任务描述检索。
+
+任务结束后，外部 Agent 用 `report-decision` 上报本轮实际动作、可观察的依据和结果。摘要关联任务上下文与宿主轨迹，供管理员审核时查阅。 [决策摘要协议](src/main/外置angent-skill配置/references/task-context.md#决策摘要)
 
 ## ZIP 迁移
 
@@ -124,6 +133,8 @@ Skill Memory 启用后可用 `search-memory` 检索已发布经验。脚本观�
 
 启用时设置 `SKILL_MEMORY_ENABLED=true`，按职责分别提供 `SKILL_MEMORY_HOST_TOKEN`、`SKILL_MEMORY_SCRIPT_TOKEN`、`SKILL_MEMORY_READER_TOKEN` 和 `SKILL_MEMORY_ADMIN_TOKEN`。模型连接、证据撤回和回放 API 见 [Skill Memory 部署与联调](docs/skill-memory-operations.md)。
 
+设置 `SKILL_MEMORY_VECTOR_STORE_PROVIDER=qdrant` 可复用现有 Qdrant 实例，并为已发布经验启用独立索引。外部 Agent 可通过 `search-memory --query` 按任务描述检索，相似结果仍由 H2 核验发布状态、来源证据和能力版本。 [相似检索配置](docs/skill-memory-operations.md#按任务描述检索)
+
 ## 回归验证
 
 ```powershell
@@ -131,7 +142,7 @@ mvn package
 python src/test/python/skill_memory_e2e.py target/skill-platform-0.1.0-SNAPSHOT.jar
 ```
 
-Python 联调会启动临时实例，验证版本发现、自动匹配与执行、运行查询、轨迹上报、离线归集、回放审核、经验检索与撤回。可用 `--live-model` 改用已配置的真实模型，或用 `--host <本机局域网IPv4>` 从局域网网卡地址调用。
+Python 联调会启动临时实例，验证版本发现、自动匹配与执行、运行查询、轨迹上报、离线归集、回放审核、经验检索与撤回。加 `--task-context` 验证任务上报与冲突约束过滤，加 `--qdrant` 验证向量召回。可用 `--live-model` 改用已配置的真实模型，或用 `--host <本机局域网IPv4>` 从局域网网卡地址调用。
 
 ## LangChain4j-Springboot 联调
 

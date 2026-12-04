@@ -22,10 +22,12 @@ final class MemoryTraceStore {
 
     private final JdbcTemplate jdbc;
     private final SkillStore store;
+    private final MemoryTaskInbox tasks;
 
-    MemoryTraceStore(JdbcTemplate jdbc, SkillStore store) {
+    MemoryTraceStore(JdbcTemplate jdbc, SkillStore store, MemoryTaskInbox tasks) {
         this.jdbc = jdbc;
         this.store = store;
+        this.tasks = tasks;
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS memory_trace_inbox (
                     trace_id VARCHAR(120) PRIMARY KEY, root_id VARCHAR(120) NOT NULL, intent VARCHAR(120) NOT NULL,
@@ -65,6 +67,9 @@ final class MemoryTraceStore {
             if (Boolean.TRUE.equals(jdbc.queryForObject(
                     "SELECT COUNT(*) > 0 FROM memory_trace_event WHERE trace_id=? AND actor=? AND seq=?",
                     Boolean.class, event.traceId(), actor, event.sequence()))) throw conflict();
+            if (event.type() == MemoryTrace.Type.TASK_STARTED && event.data().has("taskContextId")) {
+                tasks.bind(event.data().path("taskContextId").textValue(), event.rootRequestId(), event.intent());
+            }
             Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM memory_trace_event WHERE trace_id=?", Integer.class, event.traceId());
             require(count != null && count < 1024, "任务轨迹事件超出上限");
             jdbc.update("INSERT INTO memory_trace_event (actor,event_id,trace_id,seq,role,payload) VALUES (?,?,?,?,?,?)",

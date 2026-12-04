@@ -113,7 +113,16 @@ $skill = $versions[0].definition
 
 Use `skill-info` to inspect a version's contract, `match-skills` to find candidates for a task input, and `run-status` to look up a run with its original execution token. When a match has the `AUTO` decision, add `--automatic --intent <intent>` to `run`. If a request times out, look up the existing `runId` or retry with the original request ID and arguments. The result includes the actual `status`, `runId`, and `output`.
 
-With Skill Memory enabled, use `search-memory` to retrieve published practices. The callback guide describes how to correlate script observations with per-turn host events. [External host trace guide (Chinese)](src/main/外置angent-skill配置/references/host-trace.md)
+With Skill Memory enabled, use the task context protocol to prepare `task-context.json`. Submit a sanitized description and the user's constraints using the script token. Pass the returned `taskContextId` to the host so it can bind the current run in `TASK_STARTED` and submit observed events through `host-trace` or the trace API. [Task context protocol (Chinese)](src/main/外置angent-skill配置/references/task-context.md) · [Host trace guide (Chinese)](src/main/外置angent-skill配置/references/host-trace.md)
+
+```powershell
+python $script report-task --input-file ./task-context.json
+python $script search-memory normalize-text-whitespace --capability text.normalize 1 --require-constraint COLLAPSE_LINE_BREAKS
+```
+
+Pass `--require-constraint <CODE>` for each mandatory requirement. Results include only published memories that have been verified against those constraints and still have valid evidence. With Qdrant enabled, add `--query 'Collapse line breaks and repeated whitespace into a single space'` to search by task description.
+
+After each reported task, the external agent uses `report-decision` to submit actions taken, observable evidence behind those actions, and the outcome. The summary links to the task context and host trace for administrator review. [Decision summary protocol (Chinese)](src/main/外置angent-skill配置/references/task-context.md#决策摘要)
 
 ## ZIP migration
 
@@ -127,6 +136,8 @@ Skill Memory ingests traces, validates and summarizes them offline, runs held-ou
 
 Set `SKILL_MEMORY_ENABLED=true` and configure `SKILL_MEMORY_HOST_TOKEN`, `SKILL_MEMORY_SCRIPT_TOKEN`, `SKILL_MEMORY_READER_TOKEN`, and `SKILL_MEMORY_ADMIN_TOKEN` according to their roles. The operations guide covers the model connection, evidence revocation, and replay APIs. [Skill Memory operations guide (Chinese)](docs/skill-memory-operations.md)
 
+Set `SKILL_MEMORY_VECTOR_STORE_PROVIDER=qdrant` to reuse an existing Qdrant instance with a separate index for published memories. External agents can use `search-memory --query` to search by task description. Skill Platform checks each match against the release status, evidence, and capability versions in H2 before returning it. [Similarity search configuration (Chinese)](docs/skill-memory-operations.md#按任务描述检索)
+
 ## Regression tests
 
 ```powershell
@@ -134,7 +145,7 @@ mvn package
 python src/test/python/skill_memory_e2e.py target/skill-platform-0.1.0-SNAPSHOT.jar
 ```
 
-The Python test starts a temporary instance and verifies version discovery, automatic matching and execution, run lookup, trace submission, offline processing, replay review, retrieval, and revocation. Use `--live-model` to run against the configured model or `--host <local LAN IPv4>` to use a LAN interface.
+The Python test starts a temporary instance and verifies version discovery, automatic matching and execution, run lookup, trace submission, offline processing, replay review, retrieval, and revocation. Use `--task-context` to test task reporting and constraint filtering, and `--qdrant` to test vector retrieval. Use `--live-model` to run against the configured model or `--host <local LAN IPv4>` to use a LAN interface.
 
 ## LangChain4j-Springboot integration tests
 

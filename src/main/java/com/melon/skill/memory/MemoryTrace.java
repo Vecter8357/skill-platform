@@ -29,14 +29,15 @@ record MemoryTrace(String eventId, String traceId, String rootRequestId, String 
         }
         Set<String> fields = switch (type) {
             case TASK_STARTED -> Set.of("inputFields", "memoryVersions", "inputDigest", "replayMode",
-                    "candidateId", "model", "toolsetDigest");
+                    "candidateId", "model", "toolsetDigest", "taskContextId");
             case MODEL_REQUEST -> Set.of("round", "inputRef", "tools");
             case MODEL_RESPONSE -> Set.of("round", "outputRef", "successful", "toolCalls", "toolNames");
             case TOOL_RESULT -> Set.of("round", "toolCallId", "modelToolName", "capabilityId", "capabilityVersion", "invocationId",
                     "inputFields", "outputFields", "inputRef", "outputRef", "successful", "bindings");
             case SKILL_STARTED -> Set.of("invocationId", "skillId", "version", "requestId", "inputFields");
             case SKILL_RESULT, SKILL_OBSERVATION -> Set.of("invocationId", "skillRunId", "status", "outputFields", "durationMillis");
-            case TASK_COMPLETED -> Set.of("status", "validator", "validated", "outputRef", "expectedInvocations", "durationMillis");
+            case TASK_COMPLETED -> Set.of("status", "validator", "validated", "outputRef", "expectedInvocations", "durationMillis",
+                    "constraintChecks");
         };
         Iterator<Map.Entry<String, JsonNode>> entries = data.fields();
         while (entries.hasNext()) {
@@ -65,6 +66,7 @@ record MemoryTrace(String eventId, String traceId, String rootRequestId, String 
                         require(field.getValue().isIntegralNumber() && field.getValue().canConvertToInt()
                                 && field.getValue().asInt() >= (field.getKey().equals("durationMillis") ? 0 : 1), "无效的轨迹数值");
                 case "successful", "validated" -> require(field.getValue().isBoolean(), "无效的轨迹状态");
+                case "constraintChecks" -> MemoryTaskContext.readChecks(field.getValue());
                 default -> traceIdentifier(field.getValue().textValue());
             }
         }

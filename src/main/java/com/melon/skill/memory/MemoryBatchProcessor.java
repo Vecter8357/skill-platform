@@ -40,10 +40,11 @@ final class MemoryBatchProcessor {
     private final MemoryModel model;
     private final SkillRuns runs;
     private final SkillRegistry registry;
+    private final MemoryTaskInbox tasks;
     private final AtomicBoolean running = new AtomicBoolean();
 
     MemoryBatchProcessor(MemorySettings settings, SkillStore store, MemoryTraceStore traces, MemoryWorkStore work,
-                         MemoryModel model, SkillRuns runs, SkillRegistry registry) {
+                         MemoryModel model, SkillRuns runs, SkillRegistry registry, MemoryTaskInbox tasks) {
         this.settings = settings;
         this.store = store;
         this.traces = traces;
@@ -51,6 +52,7 @@ final class MemoryBatchProcessor {
         this.model = model;
         this.runs = runs;
         this.registry = registry;
+        this.tasks = tasks;
     }
 
     @Scheduled(initialDelayString = "${skill-platform.memory.schedule-ms:86400000}",
@@ -127,6 +129,8 @@ final class MemoryBatchProcessor {
             if (!proof.start().hasNonNull("inputDigest") || !proof.modelSucceeded()
                     || !"COMPLETED".equals(end.path("status").asText()) || !end.path("validated").asBoolean()
                     || !end.path("validator").asText().equals(settings.validators().get(trace.intent()))) return rejected();
+            MemoryTaskEvidence task = MemoryTaskEvidence.read(proof, tasks);
+            if (!task.requiredPassed()) return rejected();
             Set<String> expected = IDs(end.path("expectedInvocations"));
             Set<String> observed = receipts.stream().map(e -> e.data().path("invocationId").asText()).collect(Collectors.toSet());
             if (!observed.containsAll(expected)) return waiting(trace);
@@ -153,13 +157,15 @@ final class MemoryBatchProcessor {
             }
             if (!expected.equals(invocations)) return rejected();
             if (steps.isEmpty() || steps.size() > 24 || steps.stream().noneMatch(Step::successful)) return rejected();
-            return accepted(trace, null, steps, List.copyOf(executionIds), proof.start().path("inputDigest").asText());
+            if (proof.tools().size() == 1 && executionIds.size() == 1
+                    && !task.matchesPlatformResult(runs.get(executionIds.iterator().next()))) return rejected();
+            return accepted(trace, null, steps, List.copyOf(executionIds), proof.start().path("inputDigest").asText(), task);
         }
         if (receipts.isEmpty() || !contiguous(script)) return waiting(trace);
         require(receipts.size() == 1, "脚本轨迹包含多次终态");
         VerifiedSkill success = verifyScript(trace, script, receipts.getFirst().data().path("invocationId").asText());
         if (success == null) return waiting(trace);
-        return accepted(trace, success.skill(), success.steps(), List.of(success.runId()), success.inputDigest());
+        return accepted(trace, success.skill(), success.steps(), List.of(success.runId()), success.inputDigest(), null);
     }
 
     private VerifiedSkill verifyScript(MemoryTraceStore.Trace trace, List<MemoryTrace> script, String invocation) {
@@ -194,24 +200,27 @@ final class MemoryBatchProcessor {
     }
 
     private Result accepted(MemoryTraceStore.Trace trace, SkillModels.Ref ref, List<Step> steps, List<String> runIds,
-                            String inputDigest) {
-        String group = Digests.sha256(store.bytes(List.of(trace.intent(), ref == null ? "TASK" : ref,
+                            String inputDigest, MemoryTaskEvidence task) {
+        List<Object> identity = new ArrayList<>(List.of(trace.intent(), ref == null ? "TASK" : ref,
                 steps.stream().map(step -> List.of(step.tool(), step.version())).distinct()
-                        .sorted(java.util.Comparator.comparing(Object::toString)).toList())));
+                        .sorted(java.util.Comparator.comparing(Object::toString)).toList()));
+        if (task != null && !task.required().isEmpty()) identity.add(task.required().stream().map(Enum::name).sorted().toList());
+        String group = Digests.sha256(store.bytes(identity));
         return new Result("SAMPLED", new Sample(group, trace.root(), trace.id(), trace.revision(), trace.intent(), ref, steps,
-                runIds, inputDigest));
+                runIds, inputDigest, task == MemoryTaskEvidence.NONE ? null : task));
     }
 
     private Candidate candidate(String id, String group, List<Sample> samples) {
         int[] sequence = {0};
         List<Sample> evidence = samples.stream().map(sample -> new Sample(sample.group(), sample.root(), sample.traceId(),
                 sample.traceRevision(), sample.intent(), sample.skill(), sample.steps().stream()
-                .map(step -> step.labelled("e" + ++sequence[0])).toList(), sample.skillRunIds(), sample.inputDigest())).toList();
+                .map(step -> step.labelled("e" + ++sequence[0])).toList(), sample.skillRunIds(), sample.inputDigest(),
+                sample.taskEvidence())).toList();
         Sample first = evidence.getFirst();
         Set<CapabilityRef> capabilities = first.skill() != null ? Set.of() : evidence.stream().flatMap(s -> s.steps().stream())
                 .filter(Step::successful).map(step -> new CapabilityRef(step.tool(), step.version())).collect(Collectors.toSet());
         return new Candidate(id, group, first.intent(), first.skill(), capabilities, evidence,
-                model.clean(first.intent(), evidence.stream().map(Sample::steps).toList()));
+                model.clean(first.intent(), evidence));
     }
 
     private Result waiting(MemoryTraceStore.Trace trace) {

@@ -28,7 +28,9 @@ final class MemoryAccessFilter extends OncePerRequestFilter {
         String auth = request.getHeader("Authorization");
         // Memory 路由由各控制器校验角色。这里限制现有 Skill API 的外部访问面。
         if (!path.startsWith("/v1/") || path.startsWith("/v1/memory-admin/")
-                || path.startsWith("/v1/memories/") || path.equals("/v1/events/trace")
+                || path.startsWith("/v1/memories/") || path.equals("/v1/events/trace") || path.equals("/v1/events/task-context")
+                || path.startsWith("/v1/events/task-context/")
+                || path.equals("/v1/events/decision-summary")
                 || path.equals("/v1/events/experience-completed") || path.equals("/v1/memory-feedback") || access.admin(auth)) {
             chain.doFilter(request, response);
             return;

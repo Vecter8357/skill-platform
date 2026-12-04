@@ -26,7 +26,8 @@ final class MemoryReplay {
     record Case(String fixtureId, boolean applicable, String baselineTraceId, String memoryTraceId,
                 List<String> expectedTools) {}
     record Run(String traceId, int revision, String root, String inputDigest, String model,
-               String toolsetDigest, boolean passed, List<String> tools, int failedCalls, long durationMillis) {}
+               String toolsetDigest, boolean passed, List<String> tools, int failedCalls, long durationMillis,
+               MemoryTaskEvidence task, boolean constraintsPassed) {}
     record Pair(String fixtureId, boolean applicable, List<String> expectedTools, Run baseline, Run memory) {}
     record Report(String id, String candidateId, boolean passed, int cases, int baselinePassed, int memoryPassed,
                   int baselineToolCorrect, int memoryToolCorrect, int baselineCalls, int memoryCalls,
@@ -37,12 +38,14 @@ final class MemoryReplay {
     private final MemorySettings settings;
     private final SkillStore store;
     private final SkillRuns runs;
+    private final MemoryTaskInbox tasks;
 
-    MemoryReplay(MemoryTraceStore traces, MemorySettings settings, SkillStore store, SkillRuns runs) {
+    MemoryReplay(MemoryTraceStore traces, MemorySettings settings, SkillStore store, SkillRuns runs, MemoryTaskInbox tasks) {
         this.traces = traces;
         this.settings = settings;
         this.store = store;
         this.runs = runs;
+        this.tasks = tasks;
     }
 
     Report evaluate(Candidate candidate, List<Case> cases) {
@@ -63,6 +66,9 @@ final class MemoryReplay {
             Run memory = execution(candidate, item.memoryTraceId(), "WITH_MEMORY");
             require(baseline.inputDigest().equals(memory.inputDigest()) && baseline.model().equals(memory.model())
                     && baseline.toolsetDigest().equals(memory.toolsetDigest()), "两组回放必须使用相同输入、模型和工具配置");
+            require(baseline.task().fingerprint().equals(memory.task().fingerprint()), "两组回放必须使用相同的任务约束");
+            require(!item.applicable() || memory.task().required().containsAll(candidate.requiredConstraints()),
+                    "适用回放缺少候选经验的已验证约束");
             require(!sourceRoots.contains(baseline.root()) && !sourceRoots.contains(memory.root())
                     && !sourceDigests.contains(baseline.inputDigest()) && inputDigests.add(baseline.inputDigest()),
                     "回放输入重复或已参与总结");
@@ -70,12 +76,19 @@ final class MemoryReplay {
         }
         require(evidence.stream().anyMatch(Pair::applicable) && evidence.stream().anyMatch(item -> !item.applicable()),
                 "回放需要覆盖适用和不适用任务");
+        if (candidate.requiredConstraints().contains(MemoryTaskContext.Code.PRESERVE_LINE_BREAKS)
+                || candidate.requiredConstraints().contains(MemoryTaskContext.Code.COLLAPSE_LINE_BREAKS)) {
+            require(evidence.stream().anyMatch(item -> !item.applicable()
+                            && MemoryTaskEvidence.conflict(candidate.requiredConstraints(), item.memory().task().required())),
+                    "回放需要覆盖相反的换行约束");
+        }
         int basePassed = (int) evidence.stream().filter(item -> item.baseline().passed()).count();
         int memoryPassed = (int) evidence.stream().filter(item -> item.memory().passed()).count();
         int baseTools = (int) evidence.stream().filter(item -> item.baseline().tools().equals(item.expectedTools())).count();
         int memoryTools = (int) evidence.stream().filter(item -> item.memory().tools().equals(item.expectedTools())).count();
         boolean passed = evidence.stream().anyMatch(item -> item.applicable() && item.memory().passed()
                 && item.memory().tools().equals(item.expectedTools()))
+                && evidence.stream().allMatch(item -> item.memory().constraintsPassed())
                 && evidence.stream().allMatch(item -> item.applicable()
                 ? (!item.baseline().passed() || item.memory().passed())
                     && (!item.baseline().tools().equals(item.expectedTools()) || item.memory().tools().equals(item.expectedTools()))
@@ -121,21 +134,25 @@ final class MemoryReplay {
         require(proof.end().path("durationMillis").isIntegralNumber()
                 && Objects.equals(settings.validators().get(trace.intent()), proof.end().path("validator").textValue())
                 && proof.end().path("validator").isTextual(), "回放缺少配置的业务校验或运行耗时");
-        verifyInvocations(trace, proof, events);
+        var task = MemoryTaskEvidence.read(proof, tasks);
+        var skillRuns = verifyInvocations(trace, proof, events);
+        boolean constraintsPassed = task.requiredPassed() && (proof.tools().size() != 1 || skillRuns.size() != 1
+                || task.matchesPlatformResult(skillRuns.getFirst()));
         List<String> tools = proof.tools().stream().map(event -> event.data().path("capabilityId").asText()).toList();
         // The replay host attests the business result. Tool selection and counts are derived from paired events.
         boolean passed = proof.modelSucceeded() && "COMPLETED".equals(proof.end().path("status").asText())
-                && proof.end().path("validated").asBoolean();
+                && proof.end().path("validated").asBoolean() && constraintsPassed;
         return new Run(trace.id(), trace.revision(), trace.root(), proof.start().path("inputDigest").asText(),
                 proof.start().path("model").asText(), proof.start().path("toolsetDigest").asText(), passed, tools,
                 (int) proof.tools().stream().filter(event -> !event.data().path("successful").asBoolean()).count(),
-                proof.end().path("durationMillis").asLong());
+                proof.end().path("durationMillis").asLong(), task, constraintsPassed);
     }
 
-    private void verifyInvocations(MemoryTraceStore.Trace trace, MemoryTraceProof proof, List<MemoryTraceStore.Entry> events) {
+    private List<SkillModels.Run> verifyInvocations(MemoryTraceStore.Trace trace, MemoryTraceProof proof, List<MemoryTraceStore.Entry> events) {
         Set<String> expected = new HashSet<>(), observed = new HashSet<>();
         proof.end().path("expectedInvocations").forEach(id -> require(expected.add(id.asText()), "回放重复声明同一次脚本调用"));
         var script = events.stream().filter(entry -> "SCRIPT".equals(entry.role())).map(MemoryTraceStore.Entry::event).toList();
+        List<SkillModels.Run> confirmed = new ArrayList<>();
         for (var tool : proof.tools()) {
             String invocation = tool.data().path("invocationId").textValue();
             if (invocation == null) continue;
@@ -144,7 +161,9 @@ final class MemoryReplay {
             require(run != null, "回放缺少平台执行回执");
             require(run.status == (tool.data().path("successful").asBoolean()
                     ? SkillModels.RunStatus.COMPLETED : SkillModels.RunStatus.FAILED), "回放脚本结果无法与平台运行核对");
+            confirmed.add(run);
         }
         require(observed.equals(expected), "回放缺少宿主工具结果");
+        return confirmed;
     }
 }

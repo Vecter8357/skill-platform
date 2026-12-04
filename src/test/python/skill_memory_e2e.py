@@ -43,6 +43,22 @@ class ModelFixture(BaseHTTPRequestHandler):
         else:
             content.extend(self.rfile.read(int(self.headers["Content-Length"])))
         request = json.loads(content)
+        if self.path == "/v1/embeddings":
+            task = request["input"]
+            if self.server.embedding_failures and task.startswith("Normalize whitespace\n"):
+                self.server.embedding_failures -= 1
+                self.send_error(503)
+                return
+            if task == "Simulate embedding service outage.":
+                self.send_error(503)
+                return
+            assert "raw fixture content" not in task
+            vector = [0.0, 1.0, 0.0] if task == "Summarize a weather forecast." else [1.0, 0.0, 0.0]
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"data": [{"embedding": vector}]}).encode())
+            return
         assert self.path == "/v1/chat/completions" and request["temperature"] == 0
         evidence = json.loads(request["messages"][1]["content"])
         assert "raw fixture content" not in json.dumps(evidence)
@@ -76,6 +92,44 @@ def call(base, route, token=None, payload=None, expected=200, method=None):
             raise AssertionError((route, error.code, error.read().decode(errors="replace"))) from error
 
 
+class QdrantCheck:
+    def __init__(self):
+        self.base = os.environ.get("QDRANT_HTTP_URL", "http://127.0.0.1:6333").rstrip("/")
+        self.key = os.environ.get("SKILL_MEMORY_QDRANT_API_KEY") or os.environ.get("QDRANT_API_KEY")
+        self.collection = "skill_memory_e2e_" + secrets.token_hex(8)
+        self.route = f"/collections/{self.collection}"
+
+    def request(self, suffix="", payload=None, method=None):
+        headers = {"Content-Type": "application/json"}
+        if self.key:
+            headers["api-key"] = self.key
+        body = None if payload is None else json.dumps(payload).encode()
+        request = Request(self.base + self.route + suffix, data=body, headers=headers, method=method)
+        try:
+            with urlopen(request, timeout=7) as response:
+                return json.load(response)["result"]
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            return None
+
+    def points(self):
+        result = self.request("/points/scroll", {"limit": 10, "with_payload": True, "with_vector": True})
+        return [] if result is None else result["points"]
+
+    def wait_for(self, count):
+        deadline = time.monotonic() + 24
+        while time.monotonic() < deadline:
+            points = self.points()
+            if len(points) == count:
+                return points
+            time.sleep(0.3)
+        raise AssertionError(f"Expected {count} indexed points, found {len(self.points())}")
+
+    def close(self):
+        self.request(method="DELETE")
+
+
 def publish_fixture(base, admin):
     schema = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
     event = {
@@ -106,7 +160,8 @@ def digest(value):
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def report_replay_run(base, tokens, trace, candidate, mode, item, model, offered, results, validator, passed, elapsed):
+def report_replay_run(base, tokens, trace, candidate, mode, item, model, offered, results, validator, passed, elapsed,
+                      context_id=None, constraint_outcome=None):
     calls = {f"call-{index}": capability for index, (capability, _, _) in enumerate(results, 1)}
     events = [
         ("TASK_STARTED", {"inputDigest": digest(item), "candidateId": candidate["id"], "replayMode": mode,
@@ -124,16 +179,27 @@ def report_replay_run(base, tokens, trace, candidate, mode, item, model, offered
     events.append(("TASK_COMPLETED", {"status": "COMPLETED", "validated": passed, "validator": validator,
                                       "expectedInvocations": [inv for _, inv, _ in results if inv],
                                       "durationMillis": elapsed}))
+    if context_id:
+        events[0][1]["taskContextId"] = context_id
+        events[-1][1].update(outputRef=f"{trace}:output", constraintChecks=[
+            {"constraintId": "c1", "outcome": constraint_outcome, "evidenceRef": f"{trace}:output"}])
     for seq, (kind, data) in enumerate(events, 1):
         host_event(base, tokens["host"], trace, seq, kind, data, candidate["intent"])
 
 
-def model_choice(instructions, task, draft, allowed):
+def model_choice(instructions, task, draft, allowed, snapshot=None):
+    if draft is not None:
+        instructions += "\n待评估经验：" + json.dumps(draft, ensure_ascii=False)
+    model, result = model_json(instructions, task, snapshot)
+    tools = result["tools"]
+    assert isinstance(tools, list) and all(tool in allowed for tool in tools)
+    return model, tools
+
+
+def model_json(instructions, task, snapshot=None):
     model_base = os.environ.get("ZHIPU_BASE_URL", "http://127.0.0.1:3425/v1").rstrip("/")
     model_token = os.environ.get("LINSHICHE_API_KEY", "magpie")
     model_name = os.environ.get("ZHIPU_MODEL_NAME", "codex/gpt-6.2-sol")
-    if draft is not None:
-        instructions += "\n待评估经验：" + json.dumps(draft, ensure_ascii=False)
     payload = {"model": model_name, "temperature": 0, "stream": False,
                "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": task}]}
     request = Request(model_base + "/chat/completions", data=json.dumps(payload).encode(),
@@ -149,9 +215,9 @@ def model_choice(instructions, task, draft, allowed):
             time.sleep(1 + attempt)
     if content.startswith("```json") and content.endswith("```"):
         content = content[7:-3].strip()
-    tools = json.loads(content)["tools"]
-    assert isinstance(tools, list) and all(tool in allowed for tool in tools)
-    return model_name, tools
+    if snapshot is not None:
+        snapshot.update(modelRequest=payload, modelResponse=content)
+    return model_name, json.loads(content)
 
 
 def wait_for_candidates(base, tokens, amount, wait):
@@ -172,7 +238,7 @@ def wait_for_candidates(base, tokens, amount, wait):
     raise AssertionError(f"No candidate after batch: {status}")
 
 
-def regression(base, directory, tokens, wait, live_model):
+def regression(base, directory, tokens, wait, live_model, qdrant=None, live_embedding=False, task_context=False):
     script = Path(__file__).resolve().parents[2] / "main" / "外置angent-skill配置" / "run_skill.py"
     env = {**os.environ, "SKILL_PLATFORM_URL": base, "SKILL_PLATFORM_TOKEN": tokens["script"],
            "SKILL_MEMORY_SCRIPT_TOKEN": tokens["script"], "SKILL_MEMORY_READER_TOKEN": tokens["reader"],
@@ -187,6 +253,21 @@ def regression(base, directory, tokens, wait, live_model):
         return json.loads(result.stdout)
 
     intent = "normalize-text-whitespace"
+
+    def report_task(label, code):
+        report = {"schemaVersion": 1, "reportId": label, "intent": intent,
+                  "task": {"summary": "合并文本空白，并按要求处理换行。", "inputRef": f"{label}:private"},
+                  "constraints": [{"id": "c1", "level": "REQUIRED", "code": code}]}
+        result = cli("report-task", payload=report)
+        assert result["status"] == "RECEIVED"
+        assert cli("report-task", payload=report) == result
+        return result["taskContextId"]
+
+    if task_context:
+        unsanitized = {"schemaVersion": 1, "reportId": "unsafe-task", "intent": intent,
+                       "task": {"summary": "Process alice@example.org"}, "constraints": []}
+        assert cli("report-task", payload=unsanitized, expected=1)["status"] == "ERROR"
+        assert cli("report-task", "--flush-only") == {"queued": 0, "rejected": 0}
     listed = cli("list-skills", "--intent", intent)
     assert [view["definition"]["id"] for view in listed] == [skill_id]
     assert cli("skill-info", skill_id, version)["definition"]["inputSchema"]["required"] == ["text"]
@@ -235,48 +316,120 @@ def regression(base, directory, tokens, wait, live_model):
              "intent": "normalize-text-whitespace", "data": {"invocationId": duplicate, **fields}}, 202)
     search = {"intent": "normalize-text-whitespace", "skill": {"id": skill_id, "version": version}}
     assert call(base, "/memories/search", tokens["reader"], search) == []
+    description = "把句子中重复的空格合并，并去掉开头和末尾的空白。"
+    similar = {"query": description, "allowedCapabilities": [{"id": "text.normalize", "version": 1}]}
+    query_cli = ("search-memory", "--query", description, "--capability", "text.normalize", "1")
+    call(base, "/memories/search-similar", payload=similar, expected=403)
+    if qdrant:
+        assert cli(*query_cli) == []
+    else:
+        call(base, "/memories/search-similar", tokens["reader"], similar, expected=503)
     candidates = wait_for_candidates(base, tokens, 1, wait)
     assert len(candidates) == 1 and candidates[0]["skill"]["id"] == skill_id
     assert {sample["traceId"] for sample in candidates[0]["evidence"]} == {f"script-only-{n}" for n in range(3)}
     call(base, "/events", tokens["reader"], expected=403)
 
-    for index in range(3):
+    for index in range(4 if task_context else 3):
         trace = f"host-and-script-{index}"
         inv = f"invoke-{trace}"
-        raw = f"  mixed host     {index}  "
+        raw = f"  mixed\n host     {index}  " if task_context else f"  mixed host     {index}  "
         started = {"eventId": f"{trace}:1", "traceId": trace, "rootRequestId": trace, "producerId": "host-fixture",
                    "sequence": 1, "type": "TASK_STARTED", "intent": intent,
                    "data": {"inputFields": {"text": "STRING"}, "inputDigest": digest({"text": raw})}}
+        if task_context:
+            code = "PRESERVE_LINE_BREAKS" if index == 3 else "COLLAPSE_LINE_BREAKS"
+            started["data"]["taskContextId"] = report_task(f"task-report-{index}", code)
         assert cli("host-trace", payload=started) == {"queued": 0, "rejected": 0}
         host_event(base, tokens["host"], trace, 2, "MODEL_REQUEST", {"round": 1, "inputRef": "local-input"})
+        snapshot = {}
         if live_model:
             _, selected = model_choice(
                 'Choose the tool for the task. Return only JSON of the form {"tools":["text.normalize"]}. '
                 'text.normalize trims and collapses repeated whitespace.',
-                "Normalize the whitespace in this text:\n" + raw, None, {"text.normalize"})
+                "Normalize the whitespace in this text:\n" + raw, None, {"text.normalize"}, snapshot)
             assert selected == ["text.normalize"], selected
         host_event(base, tokens["host"], trace, 3, "MODEL_RESPONSE",
                    {"round": 1, "outputRef": "local-output", "successful": True, "toolCalls": ["synthetic-call"],
                     "toolNames": {"synthetic-call": "normalize"}})
         executed = invoke(trace, inv, raw)
+        if task_context:
+            snapshot.update(toolArguments={"text": raw}, toolResult=executed)
+            (directory / f"{trace}-host-snapshot.json").write_text(json.dumps(snapshot), encoding="utf-8")
         host_event(base, tokens["host"], trace, 4, "TOOL_RESULT",
                    {"round": 1, "toolCallId": "synthetic-call", "modelToolName": "normalize", "capabilityId": "text.normalize",
-                    "capabilityVersion": 1, "invocationId": inv, "successful": True})
-        host_event(base, tokens["host"], trace, 5, "TASK_COMPLETED",
-                   {"status": "COMPLETED", "validated": executed["output"]["text"] == f"mixed host {index}",
-                    "validator": "text-normalize-v1",
-                    "expectedInvocations": [inv]})
+                    "capabilityVersion": 1, "invocationId": inv, "successful": True, "bindings": {"text": "input.text"},
+                    "inputRef": f"{trace}:tool-input", "outputRef": f"{trace}:tool-output"})
+        complete = {"status": "COMPLETED", "validated": executed["output"]["text"] == f"mixed host {index}",
+                    "validator": "text-normalize-v1", "expectedInvocations": [inv]}
+        if task_context:
+            # The fourth submission deliberately claims a preserved newline contradicted by the platform receipt.
+            complete.update(outputRef=f"{trace}:output", constraintChecks=[
+                {"constraintId": "c1", "outcome": "PASSED", "evidenceRef": f"{trace}:output"}])
+        host_event(base, tokens["host"], trace, 5, "TASK_COMPLETED", complete)
+        if task_context and index == 0:
+            task_id = started["data"]["taskContextId"]
+            decision_route = f"/memory-admin/task-contexts/{task_id}/decision-summaries"
+            report = {"schemaVersion": 1, "taskContextId": task_id, "reportId": "decision-test",
+                      "traceId": trace, "decisions": [{"action": "Ran text.normalize.",
+                      "basis": "The task required collapsing line breaks.", "toolCallId": "synthetic-call"}],
+                      "outcome": "The tool returned text without a newline."}
+            if live_model:
+                _, generated = model_json(
+                    'Summarize observable actions and results from the supplied record in plain English. '
+                    'Return only JSON with decisions (one item with action and basis) and outcome. '
+                    'Keep each string under 100 characters. Summarize without copying input or output text.',
+                    json.dumps({"action": "Ran text.normalize", "requirement": "collapse line breaks",
+                                "status": executed["status"], "outputHasNewline": "\n" in executed["output"]["text"]}))
+                decision = generated["decisions"][0]
+                report["decisions"] = [{"action": decision["action"], "basis": decision["basis"],
+                                        "toolCallId": "synthetic-call"}]
+                report["outcome"] = generated["outcome"]
+            decision_receipt = cli("report-decision", payload=report)
+            assert decision_receipt["status"] == "RECEIVED"
+            assert cli("report-decision", payload=report) == decision_receipt
+            call(base, "/events/decision-summary", tokens["host"], report, 404)
+            call(base, "/events/decision-summary", tokens["script"], {**report, "outcome": "Different outcome"}, 409)
+            assert cli("report-decision", payload={**report, "outcome": "Send mail to alice@example.org"},
+                       expected=1)["status"] == "ERROR"
+            call(base, decision_route + "/decision-test", tokens["reader"], expected=403)
+            linked = call(base, decision_route + "/decision-test", tokens["admin"])
+            assert linked["traceStatus"] == "HOST_TRACE_LINKED" and linked["summary"]["outcome"] == report["outcome"].strip()
+            wrong_ref = {**report, "reportId": "wrong-tool", "decisions": [
+                {**report["decisions"][0], "toolCallId": "different-call"}]}
+            cli("report-decision", payload=wrong_ref)
+            assert call(base, decision_route + "/wrong-tool", tokens["admin"])["traceStatus"] == "MISMATCH"
+            unlinked = {**report, "reportId": "no-host-trace", "decisions": [
+                {field: value for field, value in report["decisions"][0].items() if field != "toolCallId"}]}
+            unlinked.pop("traceId")
+            cli("report-decision", payload=unlinked)
+            assert call(base, decision_route + "/no-host-trace", tokens["admin"])["traceStatus"] == "UNLINKED"
+            print("PASS: Agent decision summary scoped to submitter, linked to host trace, mismatched tool reference flagged",
+                  flush=True)
     candidates = wait_for_candidates(base, tokens, 2, wait)
     task = next(item for item in candidates if item["skill"] is None)
     assert all(len(item["steps"]) == 1 for item in task["evidence"])
     assert all(item["steps"][0]["toolCallId"] == "synthetic-call" and item["steps"][0]["skillRunId"]
                for item in task["evidence"])
+    if task_context:
+        assert {item["traceId"] for item in task["evidence"]} == {f"host-and-script-{n}" for n in range(3)}
+        assert all(item["taskEvidence"]["constraints"][0]["code"] == "COLLAPSE_LINE_BREAKS"
+                   for item in task["evidence"])
+    releases = {}
     for candidate in candidates:
         evidence = []
-        for name, applicable, prompt, raw in [
+        constrained = task_context and candidate["skill"] is None
+        fixtures = [
             ("held-out-text", True, "Call the tool to replace repeated spaces and trim the text.", "  held out   text  "),
             ("out-of-scope", False, "This task only tests the connection. Do not call a tool.", ""),
-        ]:
+        ]
+        if constrained:
+            fixtures = [
+                ("held-out-collapse", True, "Normalize the text and collapse its newline to a space.", "  held out\n   text  "),
+                ("hold-out-preserve", False, "Preserve the newline. The tool destroys line breaks. Do not call the tool.",
+                 "do not\nchange me"),
+            ]
+        failed_applicable = None
+        for name, applicable, prompt, raw in fixtures:
             expected = ["text.normalize"] if applicable else []
             traces = []
             for mode in ("BASELINE", "WITH_MEMORY"):
@@ -297,22 +450,123 @@ def regression(base, directory, tokens, wait, live_model):
                     output = invoke(trace, invocation, raw)["output"]["text"]
                     results.append(("text.normalize", invocation, True))
                 passed = selected == expected and (not applicable or output == "held out text")
+                context_id, outcome = None, None
+                if constrained:
+                    code = "COLLAPSE_LINE_BREAKS" if applicable else "PRESERVE_LINE_BREAKS"
+                    context_id = report_task(trace, code)
+                    result_text = output if selected else raw
+                    met = "\n" in raw and (("\n" not in result_text) if applicable else raw == result_text)
+                    outcome = "PASSED" if met else "FAILED"
                 report_replay_run(base, tokens, trace, candidate, mode, {"text": raw}, model,
-                                  toolset, results, "text-normalize-v1", passed, int((time.monotonic() - started) * 1000))
+                                  toolset, results, "text-normalize-v1", passed, int((time.monotonic() - started) * 1000),
+                                  context_id, outcome)
+                if constrained and applicable and mode == "WITH_MEMORY":
+                    failed_trace = trace + "-failed"
+                    failed_invocation = failed_trace + "-invoke"
+                    invoke(failed_trace, failed_invocation, raw)
+                    report_replay_run(base, tokens, failed_trace, candidate, mode, {"text": raw}, model,
+                                      toolset, [("text.normalize", failed_invocation, True)], "text-normalize-v1", True, 1,
+                                      report_task(failed_trace, "COLLAPSE_LINE_BREAKS"), "FAILED")
+                    failed_applicable = failed_trace
             evidence.append({"fixtureId": name, "applicable": applicable, "baselineTraceId": traces[0],
                              "memoryTraceId": traces[1], "expectedTools": expected})
         report = call(base, f"/memory-admin/candidates/{candidate['id']}/replay", tokens["admin"], evidence)
         assert report["passed"]
         assert report["baselineCalls"] == report["memoryCalls"] == 1
+        if constrained:
+            rejected = call(base, f"/memory-admin/candidates/{candidate['id']}/replay", tokens["admin"],
+                            [{**evidence[0], "memoryTraceId": failed_applicable}, evidence[1]])
+            assert not rejected["passed"]
+            call(base, f"/memory-admin/candidates/{candidate['id']}/publish", tokens["admin"],
+                 {"replayPassed": True, "evaluationRef": rejected["id"]}, 400)
+            print("PASS: context binds to real trace, contradicted evidence excluded, failed required constraint blocks release",
+                  flush=True)
         released = call(base, f"/memory-admin/candidates/{candidate['id']}/publish", tokens["admin"],
                         {"replayPassed": True, "evaluationRef": report["id"]})
         assert "traceId" not in json.dumps(released)
+        releases[candidate["id"]] = released
     command = [sys.executable, str(script), "search-memory", "normalize-text-whitespace", "--capability", "text.normalize", "1"]
     result = subprocess.check_output(command, env=env, timeout=6, text=True)
     assert len(json.loads(result)) == 1
     assert len(call(base, "/memories/search", tokens["reader"], search)) == 1
-    call(base, f"/memory-admin/traces/{task['evidence'][0]['traceId']}/revoke", tokens["admin"], {}, 200)
+    preferred = ("--require-constraint", "COLLAPSE_LINE_BREAKS") if task_context else ()
+    conflicting = ("--require-constraint", "PRESERVE_LINE_BREAKS")
+    exact_cli = ("search-memory", intent, "--capability", "text.normalize", "1")
+    if task_context:
+        results = cli(*exact_cli, *preferred)
+        assert len(results) == 1 and results[0]["verifiedConstraints"] == ["COLLAPSE_LINE_BREAKS"]
+        assert cli(*exact_cli, *conflicting) == []
+        call(base, "/memories/search", tokens["reader"], {"intent": intent,
+             "allowedCapabilities": similar["allowedCapabilities"],
+             "requiredConstraints": ["PRESERVE_LINE_BREAKS", "COLLAPSE_LINE_BREAKS"]}, 400)
+    if qdrant:
+        query_cli += preferred
+        points = qdrant.wait_for(2)
+        assert {p["payload"]["memoryId"] for p in points} == {release["id"] for release in releases.values()}
+        assert all(set(p["payload"]) == {"memoryId", "version", "intent", "scope", "indexKey"} for p in points)
+        release = releases[task["id"]]
+        task_point = next(p for p in points if p["payload"]["memoryId"] == release["id"])
+        result = cli(*query_cli)
+        assert len(result) == 1 and result[0]["memory"]["id"] == release["id"] and result[0]["matchType"] == "SEMANTIC", (
+            result, release["summary"], release["rules"])
+        print(f"SEMANTIC_RECALL memory={release['id']} score={result[0]['score']:.4f}", flush=True)
+        if task_context:
+            conflict_cli = query_cli[:-len(preferred)] + conflicting
+            assert cli(*conflict_cli) == []
+            print("PASS: hard constraint collision filtered in semantic and exact retrieval", flush=True)
+        assert call(base, "/memories/search-similar", tokens["reader"],
+                    {**similar, "allowedCapabilities": [{"id": "text.normalize", "version": 99}]}) == []
+        skill_query = query_cli[:-len(preferred)] if preferred else query_cli
+        scoped = cli(*skill_query, "--skill-id", skill_id, "--skill-version", version)
+        assert len(scoped) == 1 and scoped[0]["memory"]["skill"]["id"] == skill_id
+        if not live_embedding:
+            assert call(base, "/memories/search-similar", tokens["reader"],
+                        {**similar, "query": "Summarize a weather forecast."}) == []
+            outage = {**similar, "query": "Simulate embedding service outage."}
+            if task_context:
+                outage["requiredConstraints"] = ["COLLAPSE_LINE_BREAKS"]
+            call(base, "/memories/search-similar", tokens["reader"], outage, expected=503)
+            recovered = call(base, "/memories/search-similar", tokens["reader"], {**outage, "intent": intent})
+            assert recovered[0]["matchType"] == "EXACT" and recovered[0]["memory"]["id"] == release["id"]
+            if task_context:
+                assert call(base, "/memories/search-similar", tokens["reader"],
+                            {**outage, "intent": intent, "requiredConstraints": ["PRESERVE_LINE_BREAKS"]}) == []
+        else:
+            assert call(base, "/memories/search-similar", tokens["reader"],
+                        {**similar, "query": "请根据已有资料生成明天的天气摘要。"}) == []
+
+        route = f"/memory-admin/memories/{release['id']}/versions/{release['version']}"
+        call(base, route + "/disable", tokens["admin"], {}, 200)
+        assert cli(*query_cli) == []
+        qdrant.wait_for(1)
+        call(base, route + "/activate", tokens["admin"], {}, 200)
+        points = qdrant.wait_for(2)
+        assert {p["payload"]["memoryId"] for p in points} == {release["id"] for release in releases.values()}
+        if not live_embedding:
+            qdrant.request("/points/delete?wait=true", {"points": [task_point["id"]]})
+            assert {p["id"] for p in qdrant.wait_for(2)} == {p["id"] for p in points}
+            assert cli(*query_cli)[0]["memory"]["id"] == release["id"]
+            print("PASS: missing Qdrant point recovered automatically from the active H2 release", flush=True)
+    source = "host-and-script-0" if task_context else task["evidence"][0]["traceId"]
+    call(base, f"/memory-admin/traces/{source}/revoke", tokens["admin"], {}, 200)
+    if task_context:
+        assert call(base, decision_route + "/decision-test", tokens["admin"])["traceStatus"] == "REVOKED"
     assert json.loads(subprocess.check_output(command, env=env, timeout=6, text=True)) == []
+    if task_context:
+        assert cli(*exact_cli, *preferred) == []
+    if qdrant:
+        points = qdrant.wait_for(1)
+        assert points[0]["payload"]["scope"].startswith("skill:")
+        # Reinject a stale point into this test collection to verify the H2 gate even with lagging cleanup.
+        stale = {name: task_point[name] for name in ("id", "payload", "vector")}
+        qdrant.request("/points?wait=true", {"points": [stale]}, method="PUT")
+        assert len(qdrant.points()) == 2
+        assert cli(*query_cli) == []
+        call(base, "/memory-admin/vector-index/rebuild", tokens["reader"], {}, 403)
+        call(base, "/memory-admin/vector-index/rebuild", tokens["admin"], {}, 202)
+        qdrant.wait_for(1)
+        print("PASS: external Agent no longer retrieves the revoked memory with a stale Qdrant point", flush=True)
+        print("PASS: Qdrant publish, disable, reactivate and source revocation", flush=True)
     print("PASS: external script and host, two candidates, four replay pairs, "
           "private evidence, recall and revocation", flush=True)
 
@@ -384,12 +638,18 @@ def main():
     parser.add_argument("--host", default="127.0.0.1", help="Local IPv4 address to bind and call")
     parser.add_argument("--live-model", action="store_true", help="Use the configured ZHIPU model instead of a fixture")
     parser.add_argument("--document-eval", action="store_true", help="Compare tool plans on held-out synthetic documents")
+    parser.add_argument("--qdrant", action="store_true", help="Use a temporary collection on the configured Qdrant instance")
+    parser.add_argument("--task-context", action="store_true", help="Exercise task reports, constrained evidence and review")
+    parser.add_argument("--live-embedding", action="store_true", help="Use the configured Embedding API instead of a fixture")
     args = parser.parse_args()
     if args.document_eval and not args.live_model:
         parser.error("--document-eval requires --live-model")
+    if args.live_embedding and not args.qdrant:
+        parser.error("--live-embedding requires --qdrant")
     jar = args.jar.resolve()
     tokens = {role: secrets.token_urlsafe(18) for role in ("host", "script", "reader", "admin")}
     with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1", 0), ModelFixture) as model:
+        model.embedding_failures = int(args.qdrant and not args.live_embedding)
         Thread(target=model.serve_forever, daemon=True).start()
         directory = Path(work)
         test_jar = directory / jar.name
@@ -397,6 +657,18 @@ def main():
         log = directory / "platform.log"
         env = {**os.environ, "SKILL_MEMORY_ENABLED": "true", "SKILL_MEMORY_SETTLE_DELAY": "0s",
                "SKILL_EMBEDDING_URL": "", **{f"SKILL_MEMORY_{role.upper()}_TOKEN": value for role, value in tokens.items()}}
+        qdrant = QdrantCheck() if args.qdrant else None
+        env["SKILL_MEMORY_VECTOR_STORE_PROVIDER"] = "qdrant" if qdrant else "disabled"
+        if qdrant:
+            env.update(SKILL_MEMORY_QDRANT_COLLECTION=qdrant.collection, SKILL_MEMORY_VECTOR_POLL_MS="250",
+                       SKILL_MEMORY_VECTOR_RECHECK="1s", SKILL_MEMORY_VECTOR_RETRY_DELAY="1s")
+            if args.live_embedding:
+                env["SKILL_MEMORY_EMBEDDING_URL"] = os.environ.get("SKILL_MEMORY_EMBEDDING_URL") or os.environ.get(
+                    "SKILL_EMBEDDING_URL", "https://api.siliconflow.cn/v1/embeddings")
+            else:
+                env.update(SKILL_MEMORY_EMBEDDING_URL=f"http://127.0.0.1:{model.server_port}/v1/embeddings",
+                           SKILL_MEMORY_EMBEDDING_MODEL="fixture-embedding", SKILL_MEMORY_EMBEDDING_KEY="",
+                           SKILL_MEMORY_QDRANT_DIMENSION="3")
         if not args.live_model:
             env["ZHIPU_BASE_URL"] = f"http://127.0.0.1:{model.server_port}/v1"
         java_home = os.environ.get("JAVA_HOME")
@@ -423,19 +695,24 @@ def main():
                 time.sleep(0.2)
             else:
                 raise AssertionError("Platform startup timed out")
-            regression(base, directory, tokens, 180 if args.live_model else 20, args.live_model)
+            regression(base, directory, tokens, 180 if args.live_model else 20, args.live_model, qdrant, args.live_embedding,
+                       args.task_context)
             if args.document_eval:
                 document_evaluation(base, tokens)
         except (AssertionError, OSError, ValueError, KeyError):
             for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]:
-                if "MemoryBatchProcessor" in line:
+                if "MemoryBatchProcessor" in line or "MemoryVector" in line:
                     print(line, file=sys.stderr)
             raise
         finally:
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=10)
-            model.shutdown()
+            try:
+                if qdrant:
+                    qdrant.close()
+            finally:
+                model.shutdown()
 
 
 if __name__ == "__main__":

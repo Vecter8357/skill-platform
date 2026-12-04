@@ -26,6 +26,16 @@ OpenManus 在 `skill-platform.memory-validators` 中为每种意图配置校验�
 
 事件顶层还应包括 `eventId`、`traceId`、`rootRequestId`、`producerId`、`sequence`、`intent` 和 `type`。引用采用来源系统生成的短标识。字段类型使用 `STRING`、`NUMBER`、`BOOLEAN`、`OBJECT`、`ARRAY` 或 `NULL`。
 
+## 任务描述与用户约束
+
+外部 Agent 在执行前按 [任务上下文协议](../src/main/外置angent-skill配置/references/task-context.md) 提交脱敏摘要和用户明确给出的约束。调用 `run_skill.py report-task` 或 `POST /v1/events/task-context` 后，记录以 `RECEIVED` 状态进入 H2。宿主令牌可以读取 `GET /v1/events/task-context/{id}`，管理员可以从 `GET /v1/memory-admin/task-contexts/{id}` 排查。脚本提交的上下文只是任务声明，模型请求和工具结果来自宿主运行事件。
+
+宿主将返回的 `taskContextId` 写入 `TASK_STARTED`，在 `TASK_COMPLETED.constraintChecks` 中填写每个约束的 `constraintId`、`outcome` 和可核对的 `evidenceRef`。例如 `{"constraintId":"c1","outcome":"PASSED","evidenceRef":"run:output"}`。证据引用必须来自同一轨迹的工具参数、成功工具结果或最终输出。无法判定时用 `UNKNOWN`。相同上下文只可绑定一个根任务。用户调整约束后，新运行引用新上报的上下文。
+
+平台拒绝含敏感内容或未知字段的摘要。实际输入、模型消息、工具参数和工具返回原文留在宿主的受控存储。每条硬性约束均通过检查后，轨迹才计入带约束的样本。能取得平台执行回执且运行只有一次文本工具调用时，平台会用实际输入和结果复核换行约束。两个回放组使用同一组约束。对包含硬性换行要求的候选，留出回放需覆盖相反的要求。有经验组违反任一硬性约束时，报告无法用于发布。
+
+外部 Agent 在本轮结束后使用 `report-decision` 向 `POST /v1/events/decision-summary` 提交脱敏的动作、可观察依据和结果，由提交任务上下文的同一令牌写入。摘要保存在 H2，管理员读取时可查看宿主轨迹引用是否匹配以及相关轨迹是否已撤回。摘要供内部审核参考，离线学习和发布继续采用宿主证据及平台回执。 [决策摘要协议](../src/main/外置angent-skill配置/references/task-context.md#决策摘要)
+
 ## 批处理、发布和停用
 
 1. 通过 `POST /v1/memory-admin/batches` 手动开始批处理，或等待调度。默认间隔一天，事件最后更新后默认等待 60 秒再合并，默认累计三个独立样本。管理方可通过 `GET /v1/memory-admin/batches` 查看运行和收件状态。
@@ -43,9 +53,36 @@ OpenManus 在 `skill-platform.memory-validators` 中为每种意图配置校验�
 
 升级时同步部署平台、宿主上报代码和 Python 脚本。旧发布版本仍可读取，首次发布需要使用新版回放格式。升级前已入库候选若缺少输入摘要，应以新版轨迹重新生成。
 
+## 按任务描述检索
+
+设置 `SKILL_MEMORY_ENABLED=true` 和 `SKILL_MEMORY_VECTOR_STORE_PROVIDER=qdrant` 后，Skill Platform 复用已有 Qdrant 实例，在默认的独立集合 `skill_memory_published_bge_m3_v1` 中索引已发布经验。H2 保存轨迹、回放报告、候选、正式版本和索引任务。检索先从 Qdrant 获取候选 ID，再查 H2 核对发布状态、来源证据和能力版本。
+
+| 配置 | 用途 |
+| --- | --- |
+| `QDRANT_HOST`、`QDRANT_GRPC_PORT`、`QDRANT_USE_TLS`、`QDRANT_TIMEOUT` | 复用 Qdrant 实例的 gRPC 连接，默认 `localhost:6334` |
+| `SKILL_MEMORY_QDRANT_API_KEY` | 优先使用 Skill Memory 专用密钥，也可沿用 `QDRANT_API_KEY` |
+| `SKILL_MEMORY_QDRANT_COLLECTION` | 独立集合名，默认 `skill_memory_published_bge_m3_v1` |
+| `SKILL_MEMORY_EMBEDDING_URL`、`SKILL_MEMORY_EMBEDDING_MODEL`、`SKILL_MEMORY_EMBEDDING_KEY` | Embedding 接口的完整 URL、模型名和密钥。也可沿用 `SKILL_EMBEDDING_URL`、`SKILL_EMBEDDING_MODEL`、`GJLD_EMBEDDING` |
+| `SKILL_MEMORY_QDRANT_DIMENSION`、`SKILL_MEMORY_QDRANT_DISTANCE` | 默认 `1024` 和 `COSINE`。索引、查询使用同一个 Embedding 模型 |
+| `SKILL_MEMORY_VECTOR_MIN_SCORE` | Qdrant 相似度门槛，默认余弦分数 `0.45`，可按实际任务样本校准 |
+
+发布、停用和启用时，H2 在同一事务记录索引任务。后台重试失败任务，分批补建已有发布版本，并定期核对 Qdrant 中的索引点。有效发布版本的索引点缺失时会自动补建，已撤销证据或能力失效的索引会被清理。管理员可用 `POST /v1/memory-admin/vector-index/rebuild` 重新排队。更换 Embedding 模型时，用新集合名建索引。Qdrant 只保存向量和公开版本定位字段，供模型生成向量的内容来自已发布的经验摘要、适用条件和操作规则。
+
+外部 Agent 仍用读取令牌访问 Skill Platform。向 `POST /v1/memories/search-similar` 提交简短的 `query` 及当前可用能力 `allowedCapabilities`。可以附带 `intent` 或 `skill` 版本缩小检索范围。缺省 `skill` 时，搜索任务级经验。响应中的 `memory` 是正式发布内容，`score` 是向量分数，`matchType` 表示检索方式。Qdrant 或 Embedding 不可用时，提供 `intent` 的请求回退为精确检索并标记 `EXACT`，纯描述请求返回 `503`。原有 `POST /v1/memories/search` 仍按意图工作。
+
+外部脚本示例使用简短的任务描述，避免提交业务原文或凭据。
+
+```powershell
+python $script search-memory --query '合并重复空格并去掉首尾空白' --capability text.normalize 1
+```
+
+两个检索接口都接受可选的 `requiredConstraints` 数组。平台只返回 `verifiedConstraints` 覆盖全部硬性要求的正式版本。相似检索和精确回退共用该过滤。使用脚本时为每条硬性要求传入 `--require-constraint <CODE>`。例如保留换行时传入 `--require-constraint PRESERVE_LINE_BREAKS`。旧版本可正常参与无约束检索。
+
 ## 回归
 
 - 使用 Java 21 执行 `mvn package`。平台测试覆盖轨迹幂等、脱敏后的模型调用、离线候选生成、发布、权限和撤回。
 - 执行 `python src/test/python/skill_memory_e2e.py target/skill-platform-0.1.0-SNAPSHOT.jar` 测试真实平台进程及外部脚本。添加 `--live-model` 使用部署所配模型，测试数据为合成文本。可用 `--host <本机局域网 IPv4>` 绑定临时实例并从该地址调用。
+- 添加 `--qdrant` 在现有 Qdrant 实例创建隔离测试集合，验证相似召回、能力过滤、回退及旧索引点存在时的证据撤回。再加 `--live-embedding` 使用所配 Embedding 接口。
+- 添加 `--task-context` 验证任务上报、约束核验、回放发布、冲突过滤和撤回。与 `--qdrant --live-model --live-embedding` 一同使用，可在真实模型和向量库上验证完整流程。
 - 添加 `--live-model --document-eval` 评估合成文档问答中的工具选择。它用同一模型比较已知 ID、唯一标题、同名文档、无匹配和不适用任务的前后表现。评估结果用于检验工具序列和发布门槛。
 - OpenManus 的 `SkillPlatformEndToEndTest` 验证本地模型轮次快照、事件上报、已发布 Skill 与 Connector 的双向执行。真实业务上线前使用同一模型和工具对比事先留出的任务集，记录任务正确率和工具调用变化。
