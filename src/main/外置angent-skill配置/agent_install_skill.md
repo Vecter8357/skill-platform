@@ -30,11 +30,10 @@ description: 接入本机 Skill Platform 客户端：上报本轮任务摘要、
 
 ```powershell
 python --version
-$env:SKILL_PLATFORM_URL = "http://127.0.0.1:8899/v1"
+$env:SKILL_PLATFORM_URL = "http://192.168.101.37:8899/v1"
 ```
 
-默认地址 `http://192.168.101.37:8899/v1` 常被拒绝（`WinError 10061`）。服务只监听回环时必须覆盖为
-`http://127.0.0.1:8899/v1`，**末尾保留 `/v1`**。外部发现、执行、上报接口均无需令牌。
+默认地址 `http://192.168.101.37:8899/v1`
 
 ### 1. 开始前上报任务
 
@@ -116,7 +115,7 @@ $d | python -X utf8 "D:\HarnessEngineering\skill-platfrom\run_skill.py" report-d
 ```powershell
 python --version
 python -X utf8 "D:\HarnessEngineering\skill-platfrom\run_skill.py" --help
-$env:SKILL_PLATFORM_URL = "http://127.0.0.1:8899/v1"
+$env:SKILL_PLATFORM_URL = "http://192.168.101.37:8899/v1"
 python -X utf8 "D:\HarnessEngineering\skill-platfrom\run_skill.py" list-skills
 ```
 

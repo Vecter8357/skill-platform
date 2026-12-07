@@ -3,6 +3,7 @@ package com.melon.skill.workflow;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.melon.skill.config.SkillSettings;
+import com.melon.skill.mcp.McpCapabilityClient;
 import com.melon.skill.storage.SkillStore;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
@@ -20,11 +21,13 @@ import static com.melon.skill.workflow.SkillModels.*;
 public final class SkillCapabilities {
     private final SkillStore store;
     private final SkillSettings settings;
+    private final McpCapabilityClient mcpClient;
     private final RestClient client;
 
-    SkillCapabilities(SkillStore store, SkillSettings settings) {
+    SkillCapabilities(SkillStore store, SkillSettings settings, McpCapabilityClient mcpClient) {
         this.store = store;
         this.settings = settings;
+        this.mcpClient = mcpClient;
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(2));
         factory.setReadTimeout(Duration.ofSeconds(12));
@@ -45,6 +48,9 @@ public final class SkillCapabilities {
         if ("text.normalize".equals(id) || "text.length".equals(id)) {
             Map<String, String> output = "text.length".equals(id) ? Map.of("length", "integer") : Map.of("text", "string");
             return new Capability(id, 1, Effect.READ_ONLY, enabled, objectSchema(Map.of("text", "string")), objectSchema(output));
+        }
+        if (mcpClient.handles(id)) {
+            return mcpClient.find(id, enabled);
         }
         String base = connector(id);
         try {
@@ -81,12 +87,16 @@ public final class SkillCapabilities {
                 output = JsonNodeFactory.instance.objectNode().put("length", text.codePointCount(0, text.length()));
             }
             default -> {
-                try {
-                    output = client.post().uri(connector(node.target()) + "/capabilities/{id}/invoke", node.target())
-                            .body(new Invocation(idempotencyKey, node.version(), node.effect(), input, approved))
-                            .retrieve().body(JsonNode.class);
-                } catch (RestClientException failure) {
-                    throw new IllegalArgumentException("能力执行未确认，请核对接入方结果 " + node.target());
+                if (mcpClient.handles(node.target())) {
+                    output = mcpClient.invoke(node.target(), input, idempotencyKey);
+                } else {
+                    try {
+                        output = client.post().uri(connector(node.target()) + "/capabilities/{id}/invoke", node.target())
+                                .body(new Invocation(idempotencyKey, node.version(), node.effect(), input, approved))
+                                .retrieve().body(JsonNode.class);
+                    } catch (RestClientException failure) {
+                        throw new IllegalArgumentException("能力执行未确认，请核对接入方结果 " + node.target());
+                    }
                 }
             }
         }

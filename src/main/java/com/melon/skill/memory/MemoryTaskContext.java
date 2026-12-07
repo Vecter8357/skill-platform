@@ -12,13 +12,13 @@ import java.util.regex.Pattern;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.support.Checks.traceIdentifier;
 
-record MemoryTaskContext(int schemaVersion, String reportId, String intent, Task task, List<Constraint> constraints) {
+public record MemoryTaskContext(int schemaVersion, String reportId, String intent, Task task, List<Constraint> constraints) {
     record Task(String summary, String inputRef) {}
     record Constraint(String id, Level level, Code code) {}
     record Check(String constraintId, Outcome outcome, String evidenceRef) {}
     enum Level { REQUIRED, PREFERENCE }
     enum Outcome { PASSED, FAILED, UNKNOWN }
-    enum Code { USE_PASTED_TEXT_ONLY, PRESERVE_LINE_BREAKS, COLLAPSE_LINE_BREAKS, RETURN_RESULT_ONLY }
+    public enum Code { USE_PASTED_TEXT_ONLY, PRESERVE_LINE_BREAKS, COLLAPSE_LINE_BREAKS, RETURN_RESULT_ONLY }
 
     private static final Pattern SENSITIVE = Pattern.compile(
             "(?iu)[\\p{Cc}\\p{Cf}]|@|https?://|www\\.|[a-z]:[\\\\/]|\\\\\\\\|/(?:home|users|etc|var|mnt)/"

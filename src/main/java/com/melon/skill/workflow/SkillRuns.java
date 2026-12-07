@@ -37,7 +37,7 @@ public final class SkillRuns {
         return enqueue(request, null);
     }
 
-    RunView enqueue(ExecutionRequest request, String owner) {
+    public RunView enqueue(ExecutionRequest request, String owner) {
         SkillLearning.identifier(request.requestId());
         slug(request.id());
         require(request.version() > 0 && request.input() != null && request.input().isObject(), "无效的版本或运行输入");

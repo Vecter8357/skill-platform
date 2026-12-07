@@ -36,7 +36,7 @@ public final class SkillModels {
     public record SkillView(Definition definition, Status status, boolean executable, boolean readOnly, boolean autoEnabled,
                      int automaticFailures, String blockedReason) {}
     public record Version(Definition definition, Status status, boolean autoEnabled, int automaticFailures) {}
-    record Match(String id, int version, double score, String decision, String intent) {}
+    public record Match(String id, int version, double score, String decision, String intent) {}
     /** 平台在接单时固定的外部任务关联字段。 */
     public record TraceBinding(String traceId, String rootRequestId, String invocationId) {
         void validate() {
@@ -45,13 +45,13 @@ public final class SkillModels {
             traceIdentifier(invocationId);
         }
     }
-    record ExecutionRequest(String id, int version, String requestId, String intent, JsonNode input,
+    public record ExecutionRequest(String id, int version, String requestId, String intent, JsonNode input,
                             boolean automatic, TraceBinding trace) {
-        ExecutionRequest(String id, int version, String requestId, String intent, JsonNode input, boolean automatic) {
+        public ExecutionRequest(String id, int version, String requestId, String intent, JsonNode input, boolean automatic) {
             this(id, version, requestId, intent, input, automatic, null);
         }
     }
-    record Approval(String node, String capability, Effect effect, String digest, JsonNode input, java.time.Instant expiresAt) {}
+    public record Approval(String node, String capability, Effect effect, String digest, JsonNode input, java.time.Instant expiresAt) {}
 
     /** 内部持久化记录。HTTP 接口通过 RunView 暴露运行结果。 */
     public static final class Run {
@@ -74,9 +74,9 @@ public final class SkillModels {
         public Map<String, JsonNode> checkpoints = new LinkedHashMap<>();
     }
 
-    record RunView(String id, Ref skill, boolean automatic, RunStatus status, JsonNode output,
+    public record RunView(String id, Ref skill, boolean automatic, RunStatus status, JsonNode output,
                    String failure, Approval approval) {
-        static RunView of(Run run) {
+        public static RunView of(Run run) {
             return new RunView(run.id, run.skill, run.automatic, run.status, run.output,
                     run.failure, run.approval);
         }

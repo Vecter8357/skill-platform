@@ -18,10 +18,10 @@ import static com.melon.skill.support.Checks.traceIdentifier;
 
 @Service
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
-final class MemorySimilaritySearch {
-    record Request(String query, String intent, SkillModels.Ref skill, Set<CapabilityRef> allowedCapabilities, Integer limit,
+public final class MemorySimilaritySearch {
+    public record Request(String query, String intent, SkillModels.Ref skill, Set<CapabilityRef> allowedCapabilities, Integer limit,
                    Set<Code> requiredConstraints) {}
-    record Match(MemoryPublished.View memory, Float score, String matchType) {}
+    public record Match(MemoryPublished.View memory, Float score, String matchType) {}
 
     private final MemoryVectorIndex index;
     private final MemoryPublished published;
@@ -31,7 +31,7 @@ final class MemorySimilaritySearch {
         this.published = published;
     }
 
-    List<Match> search(Request request) {
+    public List<Match> search(Request request) {
         require(request != null && request.query() != null && !request.query().isBlank()
                 && request.query().length() <= 800, "任务描述必须包含 1 至 800 个字符");
         if (request.intent() != null) traceIdentifier(request.intent());

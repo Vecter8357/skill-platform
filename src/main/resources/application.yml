@@ -20,6 +20,18 @@ skill-platform:
   embedding-url: ${SKILL_EMBEDDING_URL:https://api.siliconflow.cn/v1}
   embedding-model: ${SKILL_EMBEDDING_MODEL:BAAI/bge-m3}
   embedding-key: ${GJLD_EMBEDDING:}
+  mcp:
+    server-enabled: ${SKILL_MCP_SERVER_ENABLED:true}
+    clients: {}
+  matching:
+    structure-weight: ${SKILL_MATCH_STRUCTURE_WEIGHT:0.6}
+    similarity-weight: ${SKILL_MATCH_SIMILARITY_WEIGHT:0.4}
+    min-score: ${SKILL_MATCH_MIN_SCORE:0.88}
+    auto-score: ${SKILL_MATCH_AUTO_SCORE:0.94}
+    auto-margin: ${SKILL_MATCH_AUTO_MARGIN:0.02}
+    cache-max-size: ${SKILL_MATCH_CACHE_MAX_SIZE:2048}
+    cache-ttl: ${SKILL_MATCH_CACHE_TTL:6h}
+    top-k: ${SKILL_MATCH_TOP_K:10}
   memory:
     enabled: ${SKILL_MEMORY_ENABLED:true}
     admin-token: ${SKILL_MEMORY_ADMIN_TOKEN:vecter0001}

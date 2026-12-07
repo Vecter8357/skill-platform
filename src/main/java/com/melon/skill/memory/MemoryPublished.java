@@ -22,16 +22,16 @@ import static com.melon.skill.support.Checks.traceIdentifier;
 
 @Service
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
-final class MemoryPublished {
-    record PublicRule(String condition, String action) {}
-    record View(String id, int version, String intent, SkillModels.Ref skill, String summary,
+public final class MemoryPublished {
+    public record PublicRule(String condition, String action) {}
+    public record View(String id, int version, String intent, SkillModels.Ref skill, String summary,
                 List<PublicRule> rules, String validation, String fallback, int evidenceCount, List<Code> verifiedConstraints) {
-        View {
+        public View {
             verifiedConstraints = verifiedConstraints == null ? List.of() : List.copyOf(verifiedConstraints);
         }
     }
     record Review(boolean replayPassed, String evaluationRef) {}
-    record Search(String intent, SkillModels.Ref skill, Set<CapabilityRef> allowedCapabilities, Set<Code> requiredConstraints) {}
+    public record Search(String intent, SkillModels.Ref skill, Set<CapabilityRef> allowedCapabilities, Set<Code> requiredConstraints) {}
     private record Release(View view, String candidateId, String evaluationRef, Set<CapabilityRef> capabilities) {}
 
     private final JdbcTemplate jdbc;
@@ -153,7 +153,7 @@ final class MemoryPublished {
         released(id, version, false);
     }
 
-    List<View> search(Search request) {
+    public List<View> search(Search request) {
         require(request != null, "缺少经验检索参数");
         traceIdentifier(request.intent());
         Set<CapabilityRef> allowed = validCapabilities(request.allowedCapabilities());

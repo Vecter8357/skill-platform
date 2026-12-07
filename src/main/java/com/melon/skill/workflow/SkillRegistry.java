@@ -5,6 +5,8 @@ import com.melon.skill.storage.SkillStore;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,10 +23,12 @@ public final class SkillRegistry {
     static final int MAX_DEPTH = 3;
     private final SkillStore store;
     private final SkillCapabilities capabilities;
+    private volatile Map<String, Version> activeLatestCache;
 
     SkillRegistry(SkillStore store, SkillCapabilities capabilities) {
         this.store = store;
         this.capabilities = capabilities;
+        refreshActiveLatest();
     }
 
     public Version get(Ref ref) {
@@ -32,8 +36,23 @@ public final class SkillRegistry {
                 .orElseThrow(() -> new IllegalArgumentException("Skill 版本不存在 " + ref.id() + " v" + ref.version()));
     }
 
-    List<Version> versions() {
+    public List<Version> versions() {
         return store.list("version", Version.class);
+    }
+
+    public Collection<Version> activeLatestVersions() {
+        return activeLatestCache.values();
+    }
+
+    private void refreshActiveLatest() {
+        Map<String, Version> latest = new HashMap<>();
+        for (Version version : versions()) {
+            if (version.status() == Status.ACTIVE) {
+                latest.merge(version.definition().id(), version,
+                        (a, b) -> a.definition().version() >= b.definition().version() ? a : b);
+            }
+        }
+        this.activeLatestCache = Map.copyOf(latest);
     }
 
     List<SkillView> list() {
@@ -68,6 +87,7 @@ public final class SkillRegistry {
     private Version save(Version version) {
         Definition definition = version.definition();
         store.save("version", definition.id(), definition.version(), version);
+        refreshActiveLatest();
         return version;
     }
 
