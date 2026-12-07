@@ -6,9 +6,13 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.melon.skill.access.MemoryAccess;
+import com.melon.skill.memory.MemoryDecisionSummaries;
 import com.melon.skill.memory.MemoryPublished;
 import com.melon.skill.memory.MemorySimilaritySearch;
 import com.melon.skill.memory.MemoryTaskContext;
+import com.melon.skill.memory.MemoryTaskInbox;
+import com.melon.skill.memory.MemoryTrace;
+import com.melon.skill.memory.MemoryTraceStore;
 import com.melon.skill.workflow.SkillMatcher;
 import com.melon.skill.workflow.SkillModels;
 import com.melon.skill.workflow.SkillRegistry;
@@ -18,7 +22,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -41,11 +47,17 @@ public final class McpServerController {
     private final ObjectProvider<MemoryAccess> memoryAccess;
     private final ObjectProvider<MemoryPublished> memoryPublished;
     private final ObjectProvider<MemorySimilaritySearch> memorySimilarity;
+    private final ObjectProvider<MemoryTaskInbox> memoryTaskInbox;
+    private final ObjectProvider<MemoryTraceStore> memoryTraceStore;
+    private final ObjectProvider<MemoryDecisionSummaries> memoryDecisionSummaries;
 
     McpServerController(ObjectMapper json, SkillRegistry registry, SkillMatcher matcher, SkillRuns runs,
                         McpCapabilityClient mcpClient, ObjectProvider<MemoryAccess> memoryAccess,
                         ObjectProvider<MemoryPublished> memoryPublished,
-                        ObjectProvider<MemorySimilaritySearch> memorySimilarity) {
+                        ObjectProvider<MemorySimilaritySearch> memorySimilarity,
+                        ObjectProvider<MemoryTaskInbox> memoryTaskInbox,
+                        ObjectProvider<MemoryTraceStore> memoryTraceStore,
+                        ObjectProvider<MemoryDecisionSummaries> memoryDecisionSummaries) {
         this.json = json;
         this.registry = registry;
         this.matcher = matcher;
@@ -54,6 +66,9 @@ public final class McpServerController {
         this.memoryAccess = memoryAccess;
         this.memoryPublished = memoryPublished;
         this.memorySimilarity = memorySimilarity;
+        this.memoryTaskInbox = memoryTaskInbox;
+        this.memoryTraceStore = memoryTraceStore;
+        this.memoryDecisionSummaries = memoryDecisionSummaries;
     }
 
     @PostMapping(value = "/mcp", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
@@ -75,7 +90,7 @@ public final class McpServerController {
                 case "initialize" -> initialize();
                 case "ping" -> JsonNodeFactory.instance.objectNode();
                 case "tools/list" -> toolsList();
-                case "tools/call" -> toolsCall(params, owner(auth));
+                case "tools/call" -> toolsCall(params, auth);
                 case "resources/list" -> resourcesList();
                 case "resources/read" -> resourcesRead(params);
                 default -> throw new MethodNotFound(method);
@@ -122,6 +137,24 @@ public final class McpServerController {
             tools.add(toolDef("memory_search", "按意图或任务描述检索已发布的 Skill Memory 经验",
                     schema(List.of(), Map.of("intent", "string", "query", "string", "requiredConstraints", "array"))));
         }
+        if (memoryTaskInbox.getIfAvailable() != null) {
+            tools.add(toolDef("task_context_report", "上报脱敏任务上下文并获取 taskContextId",
+                    schema(List.of("schemaVersion", "reportId", "intent", "task", "constraints"),
+                            Map.of("schemaVersion", "integer", "reportId", "string", "intent", "string",
+                                    "task", "object", "constraints", "array"))));
+        }
+        if (memoryTraceStore.getIfAvailable() != null) {
+            tools.add(toolDef("trace_report", "上报单条或批量脱敏任务轨迹事件",
+                    schema(List.of(), Map.of("eventId", "string", "traceId", "string", "rootRequestId", "string",
+                            "producerId", "string", "sequence", "integer", "type", "string", "intent", "string",
+                            "data", "object", "events", "array"))));
+        }
+        if (memoryDecisionSummaries.getIfAvailable() != null) {
+            tools.add(toolDef("decision_summary_report", "上报任务决策摘要并关联 taskContextId",
+                    schema(List.of("schemaVersion", "taskContextId", "reportId", "traceId", "decisions", "outcome"),
+                            Map.of("schemaVersion", "integer", "taskContextId", "string", "reportId", "string",
+                                    "traceId", "string", "decisions", "array", "outcome", "string"))));
+        }
         // 将已发布的活跃只读 Skill 直接映射为原生 MCP Tool（skill.<id>）
         for (SkillModels.Version version : registry.activeLatestVersions()) {
             SkillModels.SkillView view = registry.view(version);
@@ -134,11 +167,12 @@ public final class McpServerController {
         return JsonNodeFactory.instance.objectNode().set("tools", tools);
     }
 
-    private ObjectNode toolsCall(JsonNode params, String owner) {
+    private ObjectNode toolsCall(JsonNode params, String auth) {
         String name = params.path("name").asText("");
         JsonNode args = params.path("arguments");
         require(!name.isBlank(), "缺少工具名称");
         if (!args.isObject()) args = JsonNodeFactory.instance.objectNode();
+        String owner = owner(auth);
         try {
             Object output = switch (name) {
                 case "skill_match" -> matcher.match(args.path("intent").asText(""), args.path("input"));
@@ -158,6 +192,9 @@ public final class McpServerController {
                     yield SkillModels.RunView.of(run);
                 }
                 case "memory_search" -> searchMemory(args);
+                case "task_context_report" -> reportTaskContext(auth, args);
+                case "trace_report" -> reportTrace(args);
+                case "decision_summary_report" -> reportDecisionSummary(auth, args);
                 default -> {
                     if (name.startsWith("skill.")) {
                         String skillId = name.substring("skill.".length());
@@ -174,6 +211,8 @@ public final class McpServerController {
             return toolResult(json.writeValueAsString(output), false);
         } catch (IllegalArgumentException businessError) {
             return toolResult(businessError.getMessage(), true);
+        } catch (ResponseStatusException statusError) {
+            return toolResult(statusError.getReason() != null ? statusError.getReason() : statusError.getMessage(), true);
         } catch (Exception unexpected) {
             return toolResult("工具执行异常: " + unexpected.getMessage(), true);
         }
@@ -214,6 +253,39 @@ public final class McpServerController {
         }
         require(!intent.isBlank(), "memory_search 需要提供 intent 或 query");
         return published.search(new MemoryPublished.Search(intent, null, Set.of(), constraints));
+    }
+
+    private MemoryTaskInbox.Receipt reportTaskContext(String auth, JsonNode args) {
+        MemoryTaskInbox inbox = memoryTaskInbox.getIfAvailable();
+        require(inbox != null, "Skill Memory 未启用");
+        return inbox.accept(auth, MemoryTaskContext.read(args));
+    }
+
+    private Map<String, Object> reportTrace(JsonNode args) throws Exception {
+        MemoryTraceStore store = memoryTraceStore.getIfAvailable();
+        require(store != null, "Skill Memory 未启用");
+        if (args.has("events")) {
+            JsonNode items = args.get("events");
+            require(items.isArray() && !items.isEmpty(), "缺少轨迹批次");
+            List<MemoryTrace> events = new ArrayList<>(items.size());
+            for (JsonNode item : items) {
+                MemoryTrace event = json.treeToValue(item, MemoryTrace.class);
+                require(event != null, "缺少轨迹事件");
+                events.add(event);
+            }
+            store.acceptAll(events);
+            return Map.of("status", "ACCEPTED", "count", events.size());
+        }
+        MemoryTrace event = json.treeToValue(args, MemoryTrace.class);
+        require(event != null && event.type() != null, "缺少轨迹事件");
+        store.accept(event, MemoryAccess.roleFor(event.type()));
+        return Map.of("status", "ACCEPTED", "eventId", event.eventId(), "traceId", event.traceId());
+    }
+
+    private MemoryDecisionSummaries.Receipt reportDecisionSummary(String auth, JsonNode args) {
+        MemoryDecisionSummaries summaries = memoryDecisionSummaries.getIfAvailable();
+        require(summaries != null, "Skill Memory 未启用");
+        return summaries.accept(auth, args);
     }
 
     private ObjectNode resourcesList() {

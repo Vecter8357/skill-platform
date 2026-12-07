@@ -10,6 +10,10 @@ OpenManus 启用 `SKILL_PLATFORM_ENABLED=true` 并设置 `SKILL_PLATFORM_URL` �
 
 其他宿主在任务开始生成稳定的 `traceId`，并在运行时收集模型调用是否成功、实际派发的工具和工具结果状态。在任务结束的回调中，由宿主后台进程把本轮 JSON 通过标准输入交给 `python run_skill.py report-turn`。把该回调配置在宿主运行时，使它独立于 Skill 的发现和选择。
 
+逐轮复用需要在主任务开始前运行 `match-skills` 和 `search-memory`，并把返回结果注入本轮 Agent 上下文，供 Agent 选择和校验。可由宿主开始回调执行，也可交给 [逐轮协议](../SKILL.md)。`report-turn` 只负责结束后的整轮投递。
+
+宿主开始回调需要立即取得上下文 ID 时，调用一次 `report-task`，把回执 ID 传给本轮 Agent。随后用 `host-trace` 在 `TASK_STARTED` 中关联该 ID，并通过 `report-decision` 提交本轮决策。使用 `report-turn` 整轮投递的宿主，由客户端在投递时创建任务上下文并关联轨迹和决策。同一轮选用其中一条上报路径。
+
 ```json
 {
   "traceId": "turn-81ac",

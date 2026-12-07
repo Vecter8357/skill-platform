@@ -95,7 +95,7 @@ DAG 运行固定使用已发布的版本，限制嵌套三层，并复核当前�
 
 ## 外部 Agent 接入
 
-把 [外部 Skill 目录](src/main/外置angent-skill配置/) 整体放入宿主可读取的 Skill 路径。根据该机器的位置修改 `SKILL.md` 中的脚本绝对路径，并在宿主配置 `SKILL_PLATFORM_URL`。客户端使用 Python 3.9+ 标准库，外部读取、执行和上报接口可直接调用。
+把 `SKILL.md`、`run_skill.py` 和 `references/` 一起安装到宿主扫描的 `skill-platform/` 目录，在宿主配置 `SKILL_PLATFORM_URL`。客户端使用 Python 3.9+ 标准库，脚本随 Skill 一起定位，外部读取、执行和上报接口可直接调用。需要逐轮执行上报、检索和复用时，在宿主配置常驻规则或生命周期回调。 [外部 Agent 安装与验证](src/main/外置angent-skill配置/agent_install_skill.md)
 
 以下示例适用于平台上已发布一个 `normalize-text-whitespace` Skill 的情况。
 

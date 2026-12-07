@@ -15,15 +15,15 @@ import java.util.UUID;
 
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
-final class MemoryTaskInbox {
-    record Receipt(String taskContextId, String status) {}
+public final class MemoryTaskInbox {
+    public record Receipt(String taskContextId, String status) {}
     record Submission(String taskContextId, String owner, MemoryTaskContext context) {}
     record AdminTask(String taskContextId, MemoryTaskContext context) {}
     private final SkillStore store;
 
     MemoryTaskInbox(SkillStore store) { this.store = store; }
 
-    Receipt accept(String authorization, MemoryTaskContext context) {
+    public Receipt accept(String authorization, MemoryTaskContext context) {
         String owner = MemoryAccess.owner(authorization);
         String reportKey = owner + ":" + Digests.sha256(context.reportId().getBytes(StandardCharsets.UTF_8));
         return store.transaction(() -> {

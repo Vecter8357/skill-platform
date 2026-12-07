@@ -1,6 +1,6 @@
 # 任务上下文上报
 
-每轮自动上报由 [宿主回调](host-trace.md#自动上报) 提交并关联任务上下文。需要在执行前取得上下文 ID 的宿主可单独调用 `run_skill.py report-task`。配置 `SKILL_PLATFORM_URL`，通过标准输入或 `--input-file` 传入脱敏 JSON。
+按 [逐轮协议](../SKILL.md) 执行的 Agent 和需要在执行前取得上下文 ID 的宿主，使用 `run_skill.py report-task`。配置 `SKILL_PLATFORM_URL`，通过标准输入或 `--input-file` 传入脱敏 JSON。宿主负责整轮采集时见 [宿主回调](host-trace.md#自动上报)。
 
 ```json
 {
@@ -23,7 +23,7 @@
 
 宿主能实际验证约束时再给出判定。例如 `USE_PASTED_TEXT_ONLY` 需要输入来源记录，OpenManus 的通用回调当前返回 `UNKNOWN`。自动提供任务来源证据需由接入宿主实现。
 
-重试复用相同的 `reportId` 和内容。用户变更要求时提交新报告。首次收到的 `taskContextId` 由宿主用于绑定本轮执行。网络异常后可重新提交原报告以取得 ID，或运行 `report-task --flush-only` 重投队列。
+重试复用相同的 `reportId` 和内容。用户变更要求时提交新报告。首次收到的 `taskContextId` 用于绑定本轮执行。网络异常后，重新提交原报告可取回 ID。`report-task --flush-only` 仅汇总队列投递状态，需要关联决策时仍应使用原报告取得回执 ID。
 
 ## 决策摘要
 

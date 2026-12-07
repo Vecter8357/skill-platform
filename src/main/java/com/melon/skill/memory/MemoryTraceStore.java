@@ -18,7 +18,7 @@ import static com.melon.skill.support.Checks.require;
 
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
-final class MemoryTraceStore {
+public final class MemoryTraceStore {
     record Entry(String role, MemoryTrace event) {}
     record Trace(String id, String root, String intent, int revision, String state, Instant updated) {}
 
@@ -49,7 +49,7 @@ final class MemoryTraceStore {
         jdbc.execute("CREATE INDEX IF NOT EXISTS memory_inbox_root_idx ON memory_trace_inbox(root_id, updated_at)");
     }
 
-    void accept(MemoryTrace event, MemoryAccess.Role role) {
+    public void accept(MemoryTrace event, MemoryAccess.Role role) {
         event.validate(role);
         String actor = role + ":" + event.producerId();
         store.transaction(() -> {
@@ -86,7 +86,7 @@ final class MemoryTraceStore {
         });
     }
 
-    void acceptAll(List<MemoryTrace> events) {
+    public void acceptAll(List<MemoryTrace> events) {
         require(events != null && !events.isEmpty() && events.size() <= 128, "轨迹批次超出范围");
         store.transaction(() -> {
             for (MemoryTrace event : events) {

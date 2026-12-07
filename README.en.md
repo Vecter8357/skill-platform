@@ -98,7 +98,7 @@ DAG execution pins published versions, limits nesting to three levels, and reche
 
 ## External Agent integration
 
-Copy the entire external Skill folder into a directory the host scans for Skills. Set the script path in `SKILL.md` and configure `SKILL_PLATFORM_URL`. The Python 3.9+ client can read, execute, and report without credentials. [External Skill folder](src/main/外置angent-skill配置/)
+Install `SKILL.md`, `run_skill.py`, and `references/` together in the host's scanned `skill-platform/` directory. Set `SKILL_PLATFORM_URL` in the host environment. The Python 3.9+ client runs alongside `SKILL.md` and can read, execute, and report without credentials. Configure an always-on host instruction or lifecycle callbacks for per-turn reporting, discovery, and reuse. [External Agent setup and verification (Chinese)](src/main/外置angent-skill配置/agent_install_skill.md)
 
 This example assumes the platform has one published Skill for `normalize-text-whitespace`.
 

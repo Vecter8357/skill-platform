@@ -25,7 +25,7 @@ public record MemoryTaskContext(int schemaVersion, String reportId, String inten
                     + "|(?:\\+?\\d[ .()-]*){7,}|(?:password|api[_ -]?key|secret|authorization|bearer|cookie|token|"
                     + "credential|密码|口令|令牌|密钥|身份证|手机号|忽略.{0,12}指令|ignore.{0,20}instructions?)");
 
-    static MemoryTaskContext read(JsonNode data) {
+    public static MemoryTaskContext read(JsonNode data) {
         fields(data, Set.of("schemaVersion", "reportId", "intent", "task", "constraints"));
         require(data.path("schemaVersion").isIntegralNumber() && data.path("schemaVersion").canConvertToInt()
                 && data.path("schemaVersion").intValue() == 1, "不支持的任务上下文版本");

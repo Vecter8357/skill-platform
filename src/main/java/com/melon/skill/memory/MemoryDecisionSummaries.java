@@ -25,12 +25,12 @@ import static com.melon.skill.support.Checks.traceIdentifier;
 /** Agent-authored notes for review. Host evidence retains its own lifecycle and authority. */
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
-final class MemoryDecisionSummaries {
+public final class MemoryDecisionSummaries {
     private static final String CATEGORY = "memory-decision-summary";
     record Decision(String action, String basis, String toolCallId) {}
     record Summary(int schemaVersion, String taskContextId, String reportId, String traceId,
                    List<Decision> decisions, String outcome) {}
-    record Receipt(String taskContextId, String reportId, String status) {}
+    public record Receipt(String taskContextId, String reportId, String status) {}
     record Review(Summary summary, String traceStatus) {}
     private record IndexedSummary(String key, Summary summary, Timestamp receivedAt) {}
 
@@ -64,7 +64,7 @@ final class MemoryDecisionSummaries {
         });
     }
 
-    Receipt accept(String authorization, JsonNode data) {
+    public Receipt accept(String authorization, JsonNode data) {
         Summary summary = read(data);
         return store.transaction(() -> {
             var task = tasks.find(summary.taskContextId()).orElseThrow(MemoryDecisionSummaries::missing);
