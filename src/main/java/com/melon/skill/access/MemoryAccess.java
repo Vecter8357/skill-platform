@@ -39,7 +39,11 @@ public record MemoryAccess(MemorySettings settings) {
     }
 
     public void requireAdmin(String authorization) {
-        if (!admin(authorization)) throw denied();
+        requireAdmin(authorization, settings);
+    }
+
+    public static void requireAdmin(String authorization, MemorySettings settings) {
+        if (!matches(authorization, settings.adminToken())) throw denied();
     }
 
     private static boolean matches(String authorization, String secret) {

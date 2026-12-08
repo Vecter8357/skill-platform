@@ -5,7 +5,8 @@ const pages = {
   events: ['学习事件', '查看接入方上报结果，并从成功运行记录草稿。'],
   memory: ['采集记录', '查看外部 Agent 上报的任务、运行轨迹和决策摘要。'],
   runs: ['执行记录', '查看 DAG 执行结果并处理待审批操作。'],
-  match: ['匹配诊断', '用意图标识和输入检查可用的 Skill。']
+  match: ['匹配诊断', '用意图标识和输入检查可用的 Skill。'],
+  data: ['数据管理', '查看数据量，按类别删除记录或清空平台数据。']
 };
 const statuses = {
   ACTIVE: '已发布', DRAFT: '草稿', CANDIDATE: '待审核候选', DISABLED: '已停用',
@@ -232,6 +233,32 @@ function matchForm() {
   return wrapper;
 }
 
+function dataPage(inventory) {
+  const section = document.createDocumentFragment();
+  const controls = element('div', null, 'controls');
+  controls.append(button('清空全部数据', () => confirmDeletion('all', '全部平台数据', []), 'danger'));
+  if (inventory.pendingVectorDeletes) {
+    controls.append(element('span', '待同步删除的索引记录 ' + inventory.pendingVectorDeletes, 'sub'));
+  }
+  const rows = inventory.categories.map(item => [item.label, item.count,
+    item.related.join('、') || '—',
+    button('删除此类数据', () => confirmDeletion(item.key, item.label, item.related), 'danger')]);
+  section.append(controls, table(['数据类别', '记录数', '同时删除的类别', '操作'], rows, '暂无类别', ''));
+  return section;
+}
+
+function confirmDeletion(key, name, related) {
+  const message = ['永久删除「' + name + '」？'];
+  if (related.length) message.push('同时删除' + related.join('、') + '。');
+  if (key === 'all') message.push('平台签名密钥会保留。');
+  show('确认删除', element('p', message.join(' ')), async () => {
+    const result = await api('/data-admin/' + encodeURIComponent(key), {method: 'DELETE'});
+    await refresh();
+    const suffix = result.pendingVectorDeletes ? ' 待同步删除 ' + result.pendingVectorDeletes + ' 条索引记录。' : '';
+    notice('删除完成，共移除 ' + result.deletedRows + ' 条存储记录。' + suffix);
+  }, '永久删除');
+}
+
 function label(name, input) {
   const field = element('label', name);
   field.append(input);
@@ -257,16 +284,18 @@ function runSkill(definition) {
   });
 }
 function confirmAction(title, message, action) { show(title, element('p', message), action); }
-function show(title, body, action) {
+function show(title, body, action, submitLabel = '确认') {
   const dialog = select('#dialog');
+  const submit = select('#submit');
   select('#dialog-title').textContent = title;
   select('#dialog-content').replaceChildren(body);
   select('#dialog-error').hidden = true;
-  select('#submit').hidden = !action;
+  submit.hidden = !action;
+  submit.textContent = submitLabel;
+  submit.className = submitLabel === '永久删除' ? 'danger' : 'primary';
   select('#dialog-form').onsubmit = async (event) => {
     event.preventDefault();
     if (!action) return;
-    const submit = select('#submit');
     submit.disabled = true;
     try { await action(); dialog.close(); }
     catch (error) {
@@ -294,6 +323,7 @@ async function refresh() {
     if (page === 'memory') content = await memoryPage();
     if (page === 'runs') content = runList(await api('/skill-runs'));
     if (page === 'match') content = matchForm();
+    if (page === 'data') content = dataPage(await api('/data-admin'));
     if (turn === generation) {
       select('#content').replaceChildren(content);
       select('#connection').textContent = '本地服务已连接';

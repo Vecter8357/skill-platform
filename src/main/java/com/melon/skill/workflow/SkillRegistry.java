@@ -44,7 +44,7 @@ public final class SkillRegistry {
         return activeLatestCache.values();
     }
 
-    private void refreshActiveLatest() {
+    public void refreshActiveLatest() {
         Map<String, Version> latest = new HashMap<>();
         for (Version version : versions()) {
             if (version.status() == Status.ACTIVE) {

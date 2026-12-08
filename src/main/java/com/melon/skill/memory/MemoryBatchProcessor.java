@@ -62,7 +62,7 @@ final class MemoryBatchProcessor {
     }
 
     boolean process() {
-        if (!running.compareAndSet(false, true)) return false;
+        if (!store.transaction(() -> running.compareAndSet(false, true))) return false;
         try {
             List<MemoryTraceStore.Trace> pending = traces.pending(Instant.now().minus(settings.settleDelay()), settings.batchSize());
             for (var trace : pending) {

@@ -65,10 +65,10 @@ public final class MemoryPublished {
         traceIdentifier(candidateId);
         require(review != null && review.replayPassed(), "发布需要回放通过的审核记录");
         traceIdentifier(review.evaluationRef());
-        Candidate candidate = work.get(candidateId);
-        if (candidate == null) throw missing();
-        require(compatible(candidate), "经验依赖的能力契约已变化");
         return store.transaction(() -> {
+            Candidate candidate = work.get(candidateId);
+            if (candidate == null) throw missing();
+            require(compatible(candidate), "经验依赖的能力契约已变化");
             require(candidate.evidence().stream().allMatch(work::current), "经验来源已变化，需要重新评估");
             List<Release> previous = jdbc.query("SELECT payload FROM memory_published WHERE candidate_id=?",
                     (rs, index) -> decode(rs.getString(1)), candidateId);
@@ -103,9 +103,11 @@ public final class MemoryPublished {
     }
 
     MemoryReplay.Report evaluate(String candidateId, List<MemoryReplay.Case> cases) {
-        Candidate candidate = work.get(candidateId);
-        if (candidate == null) throw missing();
-        return replay.evaluate(candidate, cases);
+        return store.transaction(() -> {
+            Candidate candidate = work.get(candidateId);
+            if (candidate == null) throw missing();
+            return replay.evaluate(candidate, cases);
+        });
     }
 
     void disable(String id, int version) {
@@ -119,10 +121,10 @@ public final class MemoryPublished {
 
     View activate(String id, int version) {
         traceIdentifier(id);
-        Release release = released(id, version, false);
-        Candidate candidate = work.get(release.candidateId());
-        require(candidate != null && compatible(candidate), "经验依赖的能力契约已变化");
         return store.transaction(() -> {
+            Release release = released(id, version, false);
+            Candidate candidate = work.get(release.candidateId());
+            require(candidate != null && compatible(candidate), "经验依赖的能力契约已变化");
             require(candidate.evidence().stream().allMatch(work::current), "经验来源已变化，需要重新评估");
             require(reviewCurrent(release), "经验回放证据已变更，需要重新评估");
             jdbc.update("UPDATE memory_published SET active=FALSE WHERE memory_id=?", id);

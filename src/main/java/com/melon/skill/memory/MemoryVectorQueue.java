@@ -61,7 +61,7 @@ final class MemoryVectorQueue {
     List<Job> due(int limit) {
         return jdbc.query("""
                 SELECT v.memory_id,v.version,v.revision,v.pending,v.indexed
-                FROM memory_vector_sync v JOIN memory_published p ON p.memory_id=v.memory_id AND p.version=v.version
+                FROM memory_vector_sync v LEFT JOIN memory_published p ON p.memory_id=v.memory_id AND p.version=v.version
                 WHERE v.index_key=? AND v.next_check<=CURRENT_TIMESTAMP AND (v.pending OR v.indexed OR p.active)
                 ORDER BY v.next_check,v.memory_id,v.version LIMIT ?
                 """, (row, i) -> new Job(row.getString(1), row.getInt(2), row.getLong(3), row.getBoolean(4),
@@ -80,5 +80,12 @@ final class MemoryVectorQueue {
                 UPDATE memory_vector_sync SET revision=revision+1,pending=TRUE,next_check=CURRENT_TIMESTAMP
                 WHERE index_key=?
                 """, key);
+    }
+
+    void forgetDeleted(Job job) {
+        jdbc.update("""
+                DELETE FROM memory_vector_sync v WHERE index_key=? AND memory_id=? AND version=? AND revision=?
+                AND NOT EXISTS (SELECT 1 FROM memory_published p WHERE p.memory_id=v.memory_id AND p.version=v.version)
+                """, key, job.id(), job.version(), job.revision());
     }
 }

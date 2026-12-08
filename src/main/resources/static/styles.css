@@ -26,6 +26,8 @@ button:focus-visible, .button:focus-visible, a:focus-visible { outline: 2px soli
 button:disabled { opacity: .6; cursor: wait; }
 .primary { background: #3e5836; color: white; border-color: #3e5836; }
 .primary:hover { background: #29442b; }
+.danger { color: #8e332b; border-color: #ce9c95; }
+.danger:hover { background: #f4e4df; }
 .surface { background: #fffefa; border: 1px solid #dce0d6; border-radius: 12px; box-shadow: 0 3px 14px #2d36240a; overflow: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
 th { background: #edf0e6; color: #4a5243; font-weight: 650; }

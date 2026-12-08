@@ -66,6 +66,7 @@ final class MemoryVectorWorker {
                 } else if (job.pending() || job.indexed()) {
                     index.delete(job.id(), job.version());
                 }
+                if (view.isEmpty()) queue.forgetDeleted(job);
                 queue.reschedule(job, false, view.isPresent(), Instant.now().plus(settings.recheck()));
             } catch (MemoryVectorIndex.Unavailable unavailable) {
                 queue.reschedule(job, true, job.indexed(), Instant.now().plus(settings.retryDelay()));

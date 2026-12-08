@@ -76,8 +76,8 @@ final class SkillLearning {
     void process() {
         for (EventEntry entry : store.byLifecycle("event", "PENDING", 16, EventEntry.class)) {
             store.transaction(() -> {
-                EventEntry current = event(entry.event().eventId());
-                if (!"PENDING".equals(current.state())) return null;
+                EventEntry current = store.get("event", entry.event().eventId(), 0, EventEntry.class).orElse(null);
+                if (current == null || !"PENDING".equals(current.state())) return null;
                 try {
                     String fingerprint = verify(current.event());
                     String sample = fingerprint + ":" + Digests.sha256(store.bytes(current.event().rootRequestId()));
