@@ -10,6 +10,7 @@ import com.melon.skill.workflow.SkillRegistry;
 import com.melon.skill.workflow.SkillRuns;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -17,17 +18,22 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.time.Instant;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import static com.melon.skill.memory.MemoryRecords.*;
 import static com.melon.skill.memory.MemoryTrace.Type.*;
 import static com.melon.skill.support.Checks.require;
+/**
+ * Memory 批处理器，将已验证的轨迹归并为候选经验，并负责等待、接受和拒绝状态转换。
+ */
 
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
@@ -42,6 +48,9 @@ final class MemoryBatchProcessor {
     private final SkillRegistry registry;
     private final MemoryTaskInbox tasks;
     private final AtomicBoolean running = new AtomicBoolean();
+    @Value("${skill-platform.memory.revision-enabled:false}")
+    private boolean revisionEnabled;
+    private static final String REVISION_POLICY = "observed-path-v1";
 
     MemoryBatchProcessor(MemorySettings settings, SkillStore store, MemoryTraceStore traces, MemoryWorkStore work,
                          MemoryModel model, SkillRuns runs, SkillRegistry registry, MemoryTaskInbox tasks) {
@@ -85,11 +94,15 @@ final class MemoryBatchProcessor {
                 if (samples.size() < settings.minSamples()) continue;
                 String key = "mem-" + Digests.sha256(store.bytes(List.of("memory-policy-v1", group,
                         samples.stream().map(sample -> List.of(sample.traceId(), sample.traceRevision())).toList())));
-                if (work.attempted(key)) continue;
+                String revisionKey = "mem-" + Digests.sha256(store.bytes(List.of(REVISION_POLICY, key, model.modelName())));
+                boolean createBase = !work.attempted(key);
+                boolean createRevision = revisionEnabled && !work.attempted(revisionKey);
+                if (!createBase && (!createRevision || work.get(key) == null)) continue;
                 attempted++;
-                Candidate candidate;
                 try {
-                    candidate = candidate(key, group, samples);
+                    if (createBase) storeCandidate(key, group, samples, () -> candidate(key, group, samples));
+                    Candidate base = createRevision ? work.get(key) : null;
+                    if (base != null) storeCandidate(revisionKey, group, samples, () -> revise(revisionKey, base));
                 } catch (RestClientException unavailable) {
                     if (unavailable instanceof RestClientResponseException response) {
                         log.warn("离线经验模型请求返回 HTTP {}，本批次将在下次重试", response.getStatusCode().value());
@@ -97,15 +110,7 @@ final class MemoryBatchProcessor {
                         log.warn("离线经验模型连接异常，本批次将在下次重试");
                     }
                     break;
-                } catch (IllegalArgumentException unsafe) {
-                    log.info("经验候选 {} 未通过校验：{}", key, unsafe.getMessage());
-                    candidate = null;
                 }
-                Candidate result = candidate;
-                store.transaction(() -> {
-                    if (!work.attempted(key) && samples.stream().allMatch(work::current)) work.candidate(key, group, result);
-                    return null;
-                });
             }
             return true;
         } finally {
@@ -114,6 +119,21 @@ final class MemoryBatchProcessor {
     }
 
     boolean busy() { return running.get(); }
+
+    private void storeCandidate(String key, String group, List<Sample> samples, java.util.function.Supplier<Candidate> generate) {
+        Candidate candidate;
+        try {
+            candidate = generate.get();
+        } catch (IllegalArgumentException unsafe) {
+            log.info("经验候选 {} 未通过校验：{}", key, unsafe.getMessage());
+            candidate = null;
+        }
+        Candidate result = candidate;
+        store.transaction(() -> {
+            if (!work.attempted(key) && samples.stream().allMatch(work::current)) work.candidate(key, group, result);
+            return null;
+        });
+    }
 
     private Result prepare(MemoryTraceStore.Trace trace, List<MemoryTraceStore.Entry> entries) {
         List<MemoryTrace> host = entries.stream().filter(entry -> entry.role().equals("HOST"))
@@ -159,13 +179,14 @@ final class MemoryBatchProcessor {
             if (steps.isEmpty() || steps.size() > 24 || steps.stream().noneMatch(Step::successful)) return rejected();
             if (proof.tools().size() == 1 && executionIds.size() == 1
                     && !task.matchesPlatformResult(runs.get(executionIds.iterator().next()))) return rejected();
-            return accepted(trace, null, steps, List.copyOf(executionIds), proof.start().path("inputDigest").asText(), task);
+            return accepted(trace, null, steps, List.copyOf(executionIds), proof.start().path("inputDigest").asText(), task,
+                    proof.start().path("model").textValue());
         }
         if (receipts.isEmpty() || !contiguous(script)) return waiting(trace);
         require(receipts.size() == 1, "脚本轨迹包含多次终态");
         VerifiedSkill success = verifyScript(trace, script, receipts.getFirst().data().path("invocationId").asText());
         if (success == null) return waiting(trace);
-        return accepted(trace, success.skill(), success.steps(), List.of(success.runId()), success.inputDigest(), null);
+        return accepted(trace, success.skill(), success.steps(), List.of(success.runId()), success.inputDigest(), null, null);
     }
 
     private VerifiedSkill verifyScript(MemoryTraceStore.Trace trace, List<MemoryTrace> script, String invocation) {
@@ -200,14 +221,14 @@ final class MemoryBatchProcessor {
     }
 
     private Result accepted(MemoryTraceStore.Trace trace, SkillModels.Ref ref, List<Step> steps, List<String> runIds,
-                            String inputDigest, MemoryTaskEvidence task) {
+                            String inputDigest, MemoryTaskEvidence task, String sourceModel) {
         List<Object> identity = new ArrayList<>(List.of(trace.intent(), ref == null ? "TASK" : ref,
                 steps.stream().map(step -> List.of(step.tool(), step.version())).distinct()
                         .sorted(java.util.Comparator.comparing(Object::toString)).toList()));
         if (task != null && !task.required().isEmpty()) identity.add(task.required().stream().map(Enum::name).sorted().toList());
         String group = Digests.sha256(store.bytes(identity));
         return new Result("SAMPLED", new Sample(group, trace.root(), trace.id(), trace.revision(), trace.intent(), ref, steps,
-                runIds, inputDigest, task == MemoryTaskEvidence.NONE ? null : task));
+                runIds, inputDigest, task == MemoryTaskEvidence.NONE ? null : task, sourceModel));
     }
 
     private Candidate candidate(String id, String group, List<Sample> samples) {
@@ -215,12 +236,39 @@ final class MemoryBatchProcessor {
         List<Sample> evidence = samples.stream().map(sample -> new Sample(sample.group(), sample.root(), sample.traceId(),
                 sample.traceRevision(), sample.intent(), sample.skill(), sample.steps().stream()
                 .map(step -> step.labelled("e" + ++sequence[0])).toList(), sample.skillRunIds(), sample.inputDigest(),
-                sample.taskEvidence())).toList();
+                sample.taskEvidence(), sample.sourceModel())).toList();
         Sample first = evidence.getFirst();
         Set<CapabilityRef> capabilities = first.skill() != null ? Set.of() : evidence.stream().flatMap(s -> s.steps().stream())
                 .filter(Step::successful).map(step -> new CapabilityRef(step.tool(), step.version())).collect(Collectors.toSet());
         return new Candidate(id, group, first.intent(), first.skill(), capabilities, evidence,
-                model.clean(first.intent(), evidence));
+                model.clean(first.intent(), evidence), null);
+    }
+
+    private Candidate revise(String id, Candidate base) {
+        List<String> labels = model.revise(base);
+        List<Step> steps = observedPath(base, labels);
+        // Only executable instructions rendered from observed facts reach the student.
+        String condition = base.requiredConstraints().stream().map(Enum::name).sorted().collect(Collectors.joining(", "));
+        String scope = condition.isEmpty() ? "Use for this task intent." : "Use only with all required constraints: " + condition + ".";
+        List<Rule> rules = steps.stream().map(step -> {
+            String parameters = step.bindings().isEmpty() ? "" : " Bind: " + new TreeMap<>(step.bindings()) + ".";
+            return new Rule(scope, "Call " + step.tool() + " (v" + step.version() + ")." + parameters, List.of(step.label()));
+        }).toList();
+        String validation = "Check the final result against the task and its required constraints.";
+        String fallback = "If a required step fails or its preconditions are absent, stop following this experience.";
+        String memoryText = scope + "\n" + rules.stream().map(Rule::action).collect(Collectors.joining("\n"))
+                + "\n" + validation + "\n" + fallback;
+        var revision = new Revision(base.id(), model.modelName(), REVISION_POLICY, memoryText,
+                Digests.sha256(memoryText.getBytes(StandardCharsets.UTF_8)));
+        var draft = new Draft(true, base.intent(), rules, validation, fallback);
+        return new Candidate(id, base.group(), base.intent(), base.skill(), base.capabilities(), base.evidence(), draft, revision);
+    }
+
+    static List<Step> observedPath(Candidate base, List<String> labels) {
+        return base.evidence().stream().map(Sample::steps)
+                .filter(steps -> steps.stream().allMatch(Step::successful))
+                .filter(steps -> steps.stream().map(Step::label).toList().equals(labels))
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("修订必须引用一条完整成功路径及原顺序"));
     }
 
     private Result waiting(MemoryTraceStore.Trace trace) {

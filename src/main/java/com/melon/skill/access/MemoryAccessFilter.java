@@ -9,6 +9,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+/**
+ * Memory HTTP 请求过滤器：开放协议规定的外部路由，其余 Memory 路由要求管理员权限。
+ */
 
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")

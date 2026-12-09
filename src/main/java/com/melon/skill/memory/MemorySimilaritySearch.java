@@ -15,12 +15,15 @@ import static com.melon.skill.memory.MemoryRecords.CapabilityRef;
 import static com.melon.skill.memory.MemoryTaskContext.Code;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.support.Checks.traceIdentifier;
+/**
+ * Memory 相似检索服务，组合向量检索与文本匹配返回相关已发布经验。
+ */
 
 @Service
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
 public final class MemorySimilaritySearch {
     public record Request(String query, String intent, SkillModels.Ref skill, Set<CapabilityRef> allowedCapabilities, Integer limit,
-                   Set<Code> requiredConstraints) {}
+                   Set<Code> requiredConstraints, String taskContextId) {}
     public record Match(MemoryPublished.View memory, Float score, String matchType) {}
 
     private final MemoryVectorIndex index;
@@ -31,7 +34,7 @@ public final class MemorySimilaritySearch {
         this.published = published;
     }
 
-    public List<Match> search(Request request) {
+    public List<Match> search(Request request, String auth) {
         require(request != null && request.query() != null && !request.query().isBlank()
                 && request.query().length() <= 800, "任务描述必须包含 1 至 800 个字符");
         if (request.intent() != null) traceIdentifier(request.intent());
@@ -40,7 +43,7 @@ public final class MemorySimilaritySearch {
             require(request.skill().version() > 0, "缺少 Skill 版本");
         }
         Set<CapabilityRef> allowed = MemoryPublished.validCapabilities(request.allowedCapabilities());
-        Set<Code> required = MemoryPublished.validRequirements(request.requiredConstraints());
+        Set<Code> required = published.queryRequirements(request.requiredConstraints(), request.taskContextId(), request.intent(), auth);
         int limit = request.limit() == null ? 3 : request.limit();
         require(limit >= 1 && limit <= 10, "相似经验检索数量须在 1 至 10 之间");
         try {
@@ -56,7 +59,7 @@ public final class MemorySimilaritySearch {
             if (request.intent() == null) {
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, unavailable.getMessage());
             }
-            var exact = published.search(new MemoryPublished.Search(request.intent(), request.skill(), allowed, required));
+            var exact = published.search(new MemoryPublished.Search(request.intent(), request.skill(), allowed, required, null), auth);
             return exact.stream().limit(limit).map(memory -> new Match(memory, null, "EXACT")).toList();
         }
     }

@@ -1,3 +1,4 @@
+// Skill Platform 主页面脚本：负责技能管理、匹配执行和管理操作的界面交互。
 'use strict';
 
 const pages = {
@@ -34,6 +35,7 @@ function button(label, action, css) {
   });
   return item;
 }
+    // 统一封装 JSON 请求，集中处理鉴权头和错误响应。
 async function api(path, options = {}) {
   options.headers = new Headers(options.headers);
   if (adminToken) options.headers.set('Authorization', 'Bearer ' + adminToken);

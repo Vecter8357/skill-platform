@@ -17,6 +17,9 @@ import java.util.function.Function;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.workflow.SkillGraph.*;
 import static com.melon.skill.workflow.SkillModels.*;
+/**
+ * Skill 注册表，管理技能版本、状态、可执行性和最新活动版本。
+ */
 
 @Service
 public final class SkillRegistry {

@@ -11,7 +11,14 @@ import org.springframework.web.server.ResponseStatusException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static com.melon.skill.support.Checks.traceIdentifier;
 import java.util.UUID;
+/**
+ * 任务上下文接收服务，校验宿主上报内容并生成幂等回执。
+ */
 
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
@@ -43,6 +50,15 @@ public final class MemoryTaskInbox {
 
     Optional<Submission> find(String id) {
         return store.get("memory-task-context", id, 0, Submission.class);
+    }
+
+    Set<MemoryTaskContext.Code> requiredForSearch(String id, String intent, String authorization) {
+        traceIdentifier(id);
+        var task = find(id).filter(item -> item.owner().equals(MemoryAccess.owner(authorization)))
+                .filter(item -> intent == null || intent.equals(item.context().intent()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "任务上下文不可用"));
+        return task.context().constraints().stream().filter(item -> item.level() == MemoryTaskContext.Level.REQUIRED)
+                .map(MemoryTaskContext.Constraint::code).collect(Collectors.toUnmodifiableSet());
     }
 
     List<AdminTask> recent(int offset, int limit) {

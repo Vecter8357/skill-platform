@@ -17,6 +17,9 @@ import java.util.regex.Pattern;
 
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.workflow.SkillModels.*;
+/**
+ * Skill 工作流图编译器，校验节点、依赖、绑定和输出映射后生成可执行图。
+ */
 
 public final class SkillGraph {
     private static final Pattern FIELD = Pattern.compile("[A-Za-z][A-Za-z0-9_-]{0,63}");

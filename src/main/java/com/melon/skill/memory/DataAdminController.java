@@ -17,6 +17,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+/**
+ * Memory 数据管理控制器，提供数据盘点和按类别清理能力。
+ */
 
 @RestController
 @RequestMapping("/v1/data-admin")

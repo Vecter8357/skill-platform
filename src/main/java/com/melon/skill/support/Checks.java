@@ -1,6 +1,9 @@
 package com.melon.skill.support;
 
 import java.util.regex.Pattern;
+/**
+ * 项目通用输入校验工具，集中处理布尔条件和轨迹标识符校验。
+ */
 
 public final class Checks {
     private static final Pattern TRACE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,119}");

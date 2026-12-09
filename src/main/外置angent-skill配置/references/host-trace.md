@@ -4,6 +4,16 @@ Python 执行脚本提交 Skill 时会自动写入 `trace`，并静默上报尝�
 
 宿主需要逐轮轨迹时，在 Agent 运行时采集模型请求、响应、工具调用和业务验证结果。实际模型消息和业务参数保存在宿主的受控存储，上传时只包含字段类型、工具选择、字段绑定和对原记录的引用标识。宿主必须已经接收到这些事件才能上报。
 
+## Agent 主动上报
+
+Codex 按 [逐轮协议](../SKILL.md) 先取得 `taskContextId`，最终回复前由 Agent 将本轮轨迹和实际决策交给 `python -X utf8 run_skill.py report-turn --codex-session` 的标准输入。该方式由 Agent 主动触发，工作目录无需准备 `turn.json`，也无需配置 `Stop`。客户端投递队列负责网络故障重试。
+
+Agent 传入稳定的 `traceId`、`status` 和 `rounds`，以及 `decisions` 与 `outcome`。已有任务回执时传 `taskContextId`。提交过任务但未收到回执时，改传原始脱敏任务报文 `taskReport`，保留原 `reportId` 和报文内容。客户端获得任务 ID 后，用它绑定 `TASK_STARTED` 并关联决策摘要。
+
+`input` 接收用于本地计算摘要的实际业务对象。上传只带字段类型和规范 JSON 的 SHA-256。如果同时提供 `inputDigest`，客户端会要求两者相符。`--codex-session` 在 `rounds` 为空时读取本轮已落盘的模型响应记录。纯文本会话可补充审计摘要，有业务校验器的任务继续使用真实业务输入。Codex 本地日志无法确认的轮次和工具状态留空。
+
+使用 `validator: text-normalize-v1` 时，`validationOutput` 接收实际业务输出。客户端核对输入、成功的文本规范化工具参数与结果、最终输出，生成 `validated`。其他已登记的业务校验器继续由调用方执行，传实际 `validated` 和 `validator`。所需约束检查随 `constraintChecks` 提交，`evidenceRef` 引用实际输出或工具证据。本地验证过程中的原值不进入发送报文和重试队列。
+
 ## 自动上报
 
 OpenManus 启用 `SKILL_PLATFORM_ENABLED=true` 并设置 `SKILL_PLATFORM_URL` 后，由运行时装饰器和后台队列完成采集和投递。宿主可以用 `skill-platform.agent-intents` 为指定 Agent 配置业务意图，未配置时使用 `agent-task`。
@@ -66,4 +76,4 @@ OpenManus 启用 `SKILL_PLATFORM_ENABLED=true` 并设置 `SKILL_PLATFORM_URL` �
 
 ## 本地重试
 
-队列默认放在 `~/.skill-platform/trace-outbox`，可用 `SKILL_MEMORY_OUTBOX` 指定目录。用 `host-trace --flush-only` 重试宿主事件，用 `flush-script-trace` 重试脚本事件。返回的 `queued` 是仍待投递条数，`rejected` 是本次被平台拒绝并隔离的条数。查看宿主本地队列的 `.rejected` 文件可定位字段或序号冲突。
+队列默认放在 `run_skill.py` 同级的 `outbox/`，可用 `SKILL_MEMORY_OUTBOX` 指定目录。用 `host-trace --flush-only` 重试宿主事件，用 `flush-script-trace` 重试脚本事件。返回的 `queued` 是仍待投递条数，`rejected` 是本次被平台拒绝并隔离的条数。查看宿主本地队列的 `.rejected` 文件可定位字段或序号冲突。

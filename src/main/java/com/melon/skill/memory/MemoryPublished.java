@@ -19,19 +19,24 @@ import static com.melon.skill.memory.MemoryRecords.*;
 import static com.melon.skill.memory.MemoryTaskContext.Code;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.support.Checks.traceIdentifier;
+/**
+ * 已发布经验查询服务，按技能、能力和约束过滤可对外使用的经验。
+ */
 
 @Service
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
 public final class MemoryPublished {
     public record PublicRule(String condition, String action) {}
     public record View(String id, int version, String intent, SkillModels.Ref skill, String summary,
-                List<PublicRule> rules, String validation, String fallback, int evidenceCount, List<Code> verifiedConstraints) {
+                List<PublicRule> rules, String validation, String fallback, int evidenceCount, List<Code> verifiedConstraints,
+                String memoryText, String memoryDigest) {
         public View {
             verifiedConstraints = verifiedConstraints == null ? List.of() : List.copyOf(verifiedConstraints);
         }
     }
     record Review(boolean replayPassed, String evaluationRef) {}
-    public record Search(String intent, SkillModels.Ref skill, Set<CapabilityRef> allowedCapabilities, Set<Code> requiredConstraints) {}
+    public record Search(String intent, SkillModels.Ref skill, Set<CapabilityRef> allowedCapabilities,
+                         Set<Code> requiredConstraints, String taskContextId) {}
     private record Release(View view, String candidateId, String evaluationRef, Set<CapabilityRef> capabilities) {}
 
     private final JdbcTemplate jdbc;
@@ -41,9 +46,10 @@ public final class MemoryPublished {
     private final SkillCapabilities capabilities;
     private final MemoryReplay replay;
     private final MemoryVectorQueue vectorQueue;
+    private final MemoryTaskInbox tasks;
 
     MemoryPublished(JdbcTemplate jdbc, SkillStore store, MemoryWorkStore work, SkillRegistry registry,
-                    SkillCapabilities capabilities, MemoryReplay replay, MemoryVectorQueue vectorQueue) {
+                    SkillCapabilities capabilities, MemoryReplay replay, MemoryVectorQueue vectorQueue, MemoryTaskInbox tasks) {
         this.jdbc = jdbc;
         this.store = store;
         this.work = work;
@@ -51,6 +57,7 @@ public final class MemoryPublished {
         this.capabilities = capabilities;
         this.replay = replay;
         this.vectorQueue = vectorQueue;
+        this.tasks = tasks;
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS memory_published (
                     memory_id VARCHAR(68) NOT NULL, version INTEGER NOT NULL, intent VARCHAR(120) NOT NULL,
@@ -91,7 +98,9 @@ public final class MemoryPublished {
             View view = new View(id, version, candidate.intent(), candidate.skill(), draft.summary(),
                     draft.rules().stream().map(rule -> new PublicRule(rule.condition(), rule.action())).toList(),
                     draft.validation(), draft.fallback(), candidate.evidence().size(),
-                    candidate.requiredConstraints().stream().sorted().toList());
+                    candidate.requiredConstraints().stream().sorted().toList(),
+                    candidate.revision() == null ? null : candidate.revision().memoryText(),
+                    candidate.revision() == null ? null : candidate.revision().memoryDigest());
             jdbc.update("UPDATE memory_published SET active=FALSE WHERE memory_id=?", id);
             jdbc.update("INSERT INTO memory_published (memory_id,version,intent,candidate_id,active,payload) VALUES(?,?,?,?,TRUE,?)",
                     id, version, candidate.intent(), candidate.id(),
@@ -155,11 +164,11 @@ public final class MemoryPublished {
         released(id, version, false);
     }
 
-    public List<View> search(Search request) {
+    public List<View> search(Search request, String auth) {
         require(request != null, "缺少经验检索参数");
         traceIdentifier(request.intent());
         Set<CapabilityRef> allowed = validCapabilities(request.allowedCapabilities());
-        Set<Code> required = validRequirements(request.requiredConstraints());
+        Set<Code> required = queryRequirements(request.requiredConstraints(), request.taskContextId(), request.intent(), auth);
         return jdbc.query("SELECT payload FROM memory_published WHERE intent=? AND active=TRUE ORDER BY version DESC,memory_id LIMIT 40",
                         (rs, index) -> decode(rs.getString(1)), request.intent()).stream()
                 .filter(item -> visible(item, request.skill(), allowed, required))
@@ -183,6 +192,14 @@ public final class MemoryPublished {
         return required;
     }
 
+    Set<Code> queryRequirements(Set<Code> provided, String taskContextId, String intent, String auth) {
+        if (taskContextId == null) return validRequirements(provided);
+        // A bound context owns the hard requirements for this retrieval.
+        Set<Code> required = tasks.requiredForSearch(taskContextId, intent, auth);
+        require(provided == null || required.equals(provided), "检索约束与任务上下文不一致");
+        return required;
+    }
+
     Optional<View> searchHit(MemoryVectorIndex.Hit hit, String intent, SkillModels.Ref skill, Set<CapabilityRef> allowed,
                              Set<Code> required) {
         return findRelease(hit.id(), hit.version(), true)
@@ -193,7 +210,9 @@ public final class MemoryPublished {
     private boolean visible(Release item, SkillModels.Ref skill, Set<CapabilityRef> allowed, Set<Code> required) {
         return java.util.Objects.equals(item.view().skill(), skill)
                 && allowed.containsAll(item.capabilities())
-                && item.view().verifiedConstraints().containsAll(required) && available(item);
+                && item.view().verifiedConstraints().containsAll(required)
+                && (item.view().memoryDigest() == null || required.containsAll(item.view().verifiedConstraints()))
+                && available(item);
     }
 
     private boolean available(Release release) {

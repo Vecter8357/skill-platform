@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.melon.skill.access.MemoryAccess;
 import com.melon.skill.memory.MemoryDecisionSummaries;
 import com.melon.skill.memory.MemoryPublished;
+import com.melon.skill.memory.MemoryRecords.CapabilityRef;
 import com.melon.skill.memory.MemorySimilaritySearch;
 import com.melon.skill.memory.MemoryTaskContext;
 import com.melon.skill.memory.MemoryTaskInbox;
@@ -28,12 +29,14 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 import static com.melon.skill.support.Checks.require;
 
 /** Streamable HTTP MCP Server：对外暴露 Skill 匹配/执行、Memory 检索与只读 Skill 工具。 */
+/**
+ * MCP 服务端控制器，将 JSON-RPC 方法映射到 Skill、Memory 和能力相关服务。
+ */
 @RestController
 @ConditionalOnProperty(prefix = "skill-platform.mcp", name = "server-enabled", havingValue = "true", matchIfMissing = true)
 public final class McpServerController {
@@ -135,7 +138,8 @@ public final class McpServerController {
                 schema(List.of("runId"), Map.of("runId", "string"))));
         if (memoryPublished.getIfAvailable() != null) {
             tools.add(toolDef("memory_search", "按意图或任务描述检索已发布的 Skill Memory 经验",
-                    schema(List.of(), Map.of("intent", "string", "query", "string", "requiredConstraints", "array"))));
+                    schema(List.of(), Map.of("intent", "string", "query", "string", "requiredConstraints", "array",
+                            "taskContextId", "string", "allowedCapabilities", "array"))));
         }
         if (memoryTaskInbox.getIfAvailable() != null) {
             tools.add(toolDef("task_context_report", "上报脱敏任务上下文并获取 taskContextId",
@@ -191,7 +195,7 @@ public final class McpServerController {
                     }
                     yield SkillModels.RunView.of(run);
                 }
-                case "memory_search" -> searchMemory(args);
+                case "memory_search" -> searchMemory(args, auth);
                 case "task_context_report" -> reportTaskContext(auth, args);
                 case "trace_report" -> reportTrace(args);
                 case "decision_summary_report" -> reportDecisionSummary(auth, args);
@@ -236,23 +240,30 @@ public final class McpServerController {
         return view;
     }
 
-    private Object searchMemory(JsonNode args) {
+    private Object searchMemory(JsonNode args, String auth) {
         MemoryPublished published = memoryPublished.getIfAvailable();
         MemorySimilaritySearch similarity = memorySimilarity.getIfAvailable();
         require(published != null, "Skill Memory 未启用");
         String intent = args.path("intent").asText("");
         String query = args.path("query").asText("");
-        Set<MemoryTaskContext.Code> constraints = new HashSet<>();
+        var constraints = new HashSet<MemoryTaskContext.Code>();
         if (args.path("requiredConstraints").isArray()) {
             args.path("requiredConstraints").forEach(item ->
                     constraints.add(MemoryTaskContext.Code.valueOf(item.asText())));
         }
+        var allowed = new HashSet<CapabilityRef>();
+        if (args.has("allowedCapabilities")) {
+            require(args.path("allowedCapabilities").isArray(), "可用能力需要数组");
+            args.path("allowedCapabilities").forEach(item -> allowed.add(json.convertValue(item, CapabilityRef.class)));
+        }
+        String taskContextId = args.path("taskContextId").textValue();
+        var required = args.has("requiredConstraints") ? constraints : null;
         if (!query.isBlank() && similarity != null) {
             return similarity.search(new MemorySimilaritySearch.Request(
-                    query, intent.isBlank() ? null : intent, null, Set.of(), 5, constraints));
+                    query, intent.isBlank() ? null : intent, null, allowed, 5, required, taskContextId), auth);
         }
         require(!intent.isBlank(), "memory_search 需要提供 intent 或 query");
-        return published.search(new MemoryPublished.Search(intent, null, Set.of(), constraints));
+        return published.search(new MemoryPublished.Search(intent, null, allowed, required, taskContextId), auth);
     }
 
     private MemoryTaskInbox.Receipt reportTaskContext(String auth, JsonNode args) {

@@ -17,6 +17,9 @@ import java.util.List;
 import java.util.Map;
 
 import static com.melon.skill.workflow.SkillModels.*;
+/**
+ * Skill HTTP 控制器，提供技能注册、版本切换、匹配、执行和审批接口。
+ */
 
 @RestController
 @RequestMapping("/v1")

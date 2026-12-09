@@ -16,6 +16,9 @@ import static com.melon.skill.workflow.SkillGraph.*;
 import static com.melon.skill.workflow.SkillModels.*;
 
 /** 从完成事件中学习可执行 DAG，按根任务对结构相同的成功样本去重。 */
+/**
+ * Skill 学习服务，根据完成事件校验轨迹并生成候选技能草稿。
+ */
 @Service
 final class SkillLearning {
     private final SkillStore store;

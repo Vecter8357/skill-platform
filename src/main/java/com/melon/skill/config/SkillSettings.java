@@ -5,6 +5,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+/**
+ * Skill Platform 的统一配置属性，包含连接器、可信密钥、MCP 和匹配策略。
+ */
 
 @ConfigurationProperties("skill-platform")
 public record SkillSettings(Map<String, String> connectors, Map<String, String> trustedKeys,

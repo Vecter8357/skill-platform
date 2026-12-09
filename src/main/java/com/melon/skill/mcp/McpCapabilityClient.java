@@ -28,6 +28,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import static com.melon.skill.support.Checks.require;
 
 /** 远程 HTTP MCP Client 桥接器：将外部 MCP Server 的 Tools 映射为平台标准 Capability。 */
+/**
+ * MCP 能力客户端：连接远程 MCP 服务、缓存工具目录并转发能力调用。
+ */
 @Component
 public final class McpCapabilityClient {
     private static final Set<String> SUPPORTED_TYPES = Set.of("string", "integer", "number", "boolean", "object", "array", "null");

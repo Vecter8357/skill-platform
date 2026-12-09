@@ -15,6 +15,9 @@ import static com.melon.skill.memory.MemoryTaskContext.*;
 import static com.melon.skill.support.Checks.require;
 
 /** Evidence from one completed host trace. Local references stay out of the model and public view. */
+/**
+ * 任务证据汇总器，从轨迹证明中提取约束检查结果，供经验发布审核使用。
+ */
 record MemoryTaskEvidence(String taskContextId, String summary, List<Constraint> constraints, List<Check> checks) {
     private static final Pattern LINE_BREAK = Pattern.compile("\\R");
     static final MemoryTaskEvidence NONE = new MemoryTaskEvidence(null, "", List.of(), List.of());
@@ -80,6 +83,8 @@ record MemoryTaskEvidence(String taskContextId, String summary, List<Constraint>
 
     static boolean conflict(Set<Code> first, Set<Code> second) {
         return first.contains(Code.PRESERVE_LINE_BREAKS) && second.contains(Code.COLLAPSE_LINE_BREAKS)
-                || first.contains(Code.COLLAPSE_LINE_BREAKS) && second.contains(Code.PRESERVE_LINE_BREAKS);
+                || first.contains(Code.COLLAPSE_LINE_BREAKS) && second.contains(Code.PRESERVE_LINE_BREAKS)
+                || first.contains(Code.ATTACHMENT_ONLY) && second.contains(Code.KNOWLEDGE_BASE_REQUIRED)
+                || first.contains(Code.KNOWLEDGE_BASE_REQUIRED) && second.contains(Code.ATTACHMENT_ONLY);
     }
 }

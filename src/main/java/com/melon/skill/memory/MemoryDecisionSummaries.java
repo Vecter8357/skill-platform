@@ -18,11 +18,14 @@ import java.util.List;
 import java.util.Set;
 
 import static com.melon.skill.memory.MemoryTaskContext.fields;
-import static com.melon.skill.memory.MemoryTaskContext.safeText;
+import static com.melon.skill.memory.MemoryTaskContext.requireReportText;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.support.Checks.traceIdentifier;
 
 /** Agent-authored notes for review. Host evidence retains its own lifecycle and authority. */
+/**
+ * 决策摘要存储服务，接收宿主上报的决策并建立可检索的摘要索引。
+ */
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
 public final class MemoryDecisionSummaries {
@@ -137,11 +140,11 @@ public final class MemoryDecisionSummaries {
         var items = new ArrayList<Decision>();
         for (JsonNode item : decisions) {
             fields(item, Set.of("action", "basis", "toolCallId"));
-            items.add(new Decision(safeText(item.path("action").textValue(), 120), safeText(item.path("basis").textValue(), 160),
-                    optionalId(item, "toolCallId")));
+            items.add(new Decision(requireReportText(item.path("action").textValue(), 120),
+                    requireReportText(item.path("basis").textValue(), 160), optionalId(item, "toolCallId")));
         }
         require(trace != null || items.stream().noneMatch(item -> item.toolCallId() != null), "工具调用引用需要关联轨迹");
-        return new Summary(1, taskId, report, trace, List.copyOf(items), safeText(data.path("outcome").textValue(), 160));
+        return new Summary(1, taskId, report, trace, List.copyOf(items), requireReportText(data.path("outcome").textValue(), 160));
     }
 
     private static String optionalId(JsonNode data, String field) {

@@ -4,6 +4,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
 import java.util.Map;
+/**
+ * Skill Memory 总体配置，包含开关、管理员令牌和持久化相关参数。
+ */
 
 @ConfigurationProperties("skill-platform.memory")
 public record MemorySettings(boolean enabled, String adminToken,

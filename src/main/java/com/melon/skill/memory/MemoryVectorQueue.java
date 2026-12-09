@@ -10,6 +10,9 @@ import java.time.Instant;
 import java.util.List;
 
 /** Durable work queue. Release updates and their index requests commit in the same H2 transaction. */
+/**
+ * Memory 向量索引任务队列，记录待索引和待删除的经验版本。
+ */
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
 final class MemoryVectorQueue {

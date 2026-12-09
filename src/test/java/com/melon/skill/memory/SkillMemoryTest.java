@@ -53,6 +53,27 @@ class SkillMemoryTest {
     private static final HttpServer MODEL = fixture();
 
     @Test
+    void acceptsTaskSummaryContentAndEnforcesTextLimits() throws Exception {
+        String endpoint = "/v1/events/task-context";
+        var report = json.createObjectNode().put("schemaVersion", 1).put("reportId", "task-with-literal-text")
+                .put("intent", "agent-task");
+        var task = report.putObject("task");
+        report.putArray("constraints");
+        task.put("summary", "核对2026-12-09的公开资料\n编号12345678，示例地址 fixture@example.test");
+        http.perform(post(endpoint).contentType("application/json").content(json.writeValueAsBytes(report)))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("RECEIVED"));
+
+        for (var invalid : List.of(json.nullNode(), json.getNodeFactory().numberNode(123),
+                json.getNodeFactory().textNode(" \n "), json.getNodeFactory().textNode("字".repeat(241)))) {
+            task.set("summary", invalid);
+            http.perform(post(endpoint).contentType("application/json").content(json.writeValueAsBytes(report)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(result -> assertThat(result.getResolvedException())
+                            .hasMessage("需要简短的非空文本"));
+        }
+    }
+
+    @Test
     void acceptsVersionedTaskContextWithoutPromotingScriptClaims() throws Exception {
         String body = """
                 {"schemaVersion":1,"reportId":"task-report","intent":"normalize-text-whitespace",
@@ -70,7 +91,7 @@ class SkillMemoryTest {
                 .content(body.replace("重复空格", "连续空格"))).andExpect(status().isConflict());
         http.perform(post(endpoint).contentType("application/json").content(body))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.taskContextId").value(id));
-        for (String invalid : List.of(body.replace("local-input", "a/b.txt"), body.replace("合并粘贴文本中的重复空格。", "alice@example.org"),
+        for (String invalid : List.of(body.replace("local-input", "a/b.txt"),
                 body.replace("\"schemaVersion\":1", "\"schemaVersion\":1,\"validated\":true"))) {
             http.perform(post(endpoint).contentType("application/json")
                     .content(invalid)).andExpect(status().isBadRequest());
@@ -102,8 +123,8 @@ class SkillMemoryTest {
         http.perform(get(traceList).param("offset", "-1").header("Authorization", "Bearer admin-test"))
                 .andExpect(status().isBadRequest());
         var report = Map.of("schemaVersion", 1, "taskContextId", id, "reportId", "audit-note",
-                "traceId", "linked-report", "decisions", List.of(Map.of("action", "核对文本来源", "basis", "用户要求")),
-                "outcome", "等待宿主完成事件");
+                "traceId", "linked-report", "decisions", List.of(Map.of("action", "访问 https://example.test", "basis", "编号12345678")),
+                "outcome", "核对示例地址 fixture@example.test");
         http.perform(post("/v1/events/decision-summary")
                 .contentType("application/json").content(json.writeValueAsBytes(report))).andExpect(status().isAccepted());
         jdbc.update("DELETE FROM memory_decision_index WHERE task_context_id=?", id);
@@ -111,7 +132,8 @@ class SkillMemoryTest {
         http.perform(get(decisionList).header("Authorization", "Bearer admin-test"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].reportId").value("audit-note"));
         http.perform(get(decisionList + "/audit-note").header("Authorization", "Bearer admin-test"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.traceStatus").value("UNLINKED"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.traceStatus").value("UNLINKED"))
+                .andExpect(jsonPath("$.summary.outcome").value("核对示例地址 fixture@example.test"));
     }
 
     @DynamicPropertySource

@@ -9,7 +9,7 @@
 ## 采集和上报
 
 - OpenManus 侧启用 `SKILL_PLATFORM_ENABLED=true` 并配置平台地址。每次顶层 Agent 运行自动提交任务摘要、脱敏轨迹和决策摘要，`skill-platform.agent-intents` 用于配置业务意图。模型消息、工具参数和结果原文保留在宿主的 `skill-platform.memory.trace-directory`，默认保留 7 天。
-- 其他宿主在任务结束回调中后台执行 `run_skill.py report-turn`，可运行 `report-turn --watch` 持续重投。待投递记录默认保存在 `.skill-platform/trace-outbox`，可以用 `SKILL_MEMORY_OUTBOX` 更改目录。 [宿主回调配置](../src/main/外置angent-skill配置/references/host-trace.md#自动上报)
+- Codex Agent 在回复前通过标准输入执行 `run_skill.py report-turn`，用本轮任务回执关联脱敏轨迹和决策。其他宿主可在任务结束回调中执行同一命令。`report-turn --watch` 持续重投，待投递记录默认保存在 `run_skill.py` 同级的 `outbox/`，可以用 `SKILL_MEMORY_OUTBOX` 更改目录。 [逐轮直传和宿主回调](../src/main/外置angent-skill配置/references/host-trace.md#agent-主动上报)
 - `run_skill.py run` 自动提交 Skill 回执，用 `flush-script-trace` 重试投递。已有事件的宿主可用 `host-trace` 或直接提交到 `POST /v1/events/trace`、`POST /v1/events/experience-completed`。平台只用提交时已绑定对应任务的 Skill 回执作为执行证据。
 
 外部宿主在任务开始生成 `traceId` 与 `rootRequestId`，每次调用 Skill 前生成 `invocationId`，把这些值和同一意图传给执行脚本。每条轨迹由单一宿主生产者从 1 起连续上报 `sequence`，投递重试沿用原 `eventId`。每轮模型请求和响应成对记录，响应声明的每个 `toolCallId` 对应同轮的一条工具结果。结束事件中的 `expectedInvocations` 声明应关联的脚本回执。`inputDigest` 对业务输入的 UTF-8 规范 JSON 计算 SHA-256，十六进制小写，递归排序对象字段并保留数组顺序。训练和回放使用同一摘要口径。
@@ -32,7 +32,7 @@ OpenManus 在 `skill-platform.memory-validators` 中为每种意图配置校验�
 
 宿主将返回的 `taskContextId` 写入 `TASK_STARTED`，在 `TASK_COMPLETED.constraintChecks` 中填写每个约束的 `constraintId`、`outcome` 和可核对的 `evidenceRef`。例如 `{"constraintId":"c1","outcome":"PASSED","evidenceRef":"run:output"}`。证据引用必须来自同一轨迹的工具参数、成功工具结果或最终输出。无法判定时用 `UNKNOWN`。相同上下文只可绑定一个根任务。用户调整约束后，新运行引用新上报的上下文。
 
-平台拒绝含敏感内容或未知字段的摘要。实际输入、模型消息、工具参数和工具返回原文留在宿主的受控存储。每条硬性约束均通过检查后，轨迹才计入带约束的样本。能取得平台执行回执且运行只有一次文本工具调用时，平台会用实际输入和结果复核换行约束。两个回放组使用同一组约束。对包含硬性换行要求的候选，留出回放需覆盖相反的要求。有经验组违反任一硬性约束时，报告无法用于发布。
+任务摘要和决策摘要上报会校验字段结构、必填文本和长度上限。摘要由宿主在上报前脱敏。实际输入、模型消息、工具参数和工具返回原文留在宿主的受控存储。每条硬性约束均通过检查后，轨迹才计入带约束的样本。能取得平台执行回执且运行只有一次文本工具调用时，平台会用实际输入和结果复核换行约束。两个回放组使用同一组约束。对包含硬性换行要求的候选，留出回放需覆盖相反的要求。有经验组违反任一硬性约束时，报告无法用于发布。
 
 后台队列通过 `POST /v1/events/decision-summary` 提交脱敏的动作、可观察依据和结果，宿主也可以用 `report-decision` 单独提交。摘要保存在 H2，管理员读取时可查看宿主轨迹引用是否匹配以及相关轨迹是否已撤回。摘要供内部审核参考，离线学习和发布继续采用宿主证据及平台回执。 [决策摘要协议](../src/main/外置angent-skill配置/references/task-context.md#决策摘要)
 
@@ -40,7 +40,7 @@ OpenManus 在 `skill-platform.memory-validators` 中为每种意图配置校验�
 
 ## 批处理、发布和停用
 
-1. 通过 `POST /v1/memory-admin/batches` 手动开始批处理，或等待调度。默认间隔一天，事件最后更新后默认等待 60 秒再合并，默认累计三个独立样本。管理方可通过 `GET /v1/memory-admin/batches` 查看运行和收件状态。
+1. 通过 `POST /v1/memory-admin/batches` 手动开始批处理，或等待调度。默认间隔一天，事件最后更新后默认等待 600 秒再合并，默认累计三个独立样本。管理方可通过 `GET /v1/memory-admin/batches` 查看运行和收件状态。
 2. 用 `GET /v1/memory-admin/candidates` 审核候选，按下节提交两组留出回放。取得通过的报告后，向 `POST /v1/memory-admin/candidates/{id}/publish` 提交 `{"replayPassed":true,"evaluationRef":"报告返回的 id"}`。首次发布会重新核对回放轨迹版本、来源有效性和能力版本。
 3. 外部 Agent 调用 `POST /v1/memories/search`。任务级查询提供 `intent` 和 `allowedCapabilities`，每项包含 `id` 和 `version`。Skill 级查询加上 `skill: {"id":"…","version":1}`。检索返回发布版本的规则和验证方法。
 4. 用 `POST /v1/memory-admin/memories/{id}/versions/{version}/disable` 停用，用 `activate` 恢复仍满足条件的旧版本。宿主通过 `POST /v1/memory-feedback` 提交默认的 `OUTCOME` 反馈，失败反馈也只记录本次结果。确认源证据有误时，由管理员发送 `kind=SOURCE_INVALIDATED` 并提供 `memoryId`、`version`、`traceId` 等反馈字段，或调用 `POST /v1/memory-admin/traces/{id}/revoke`。被撤销证据关联的经验随即退出召回。同一根任务的成功重试保留已使用的证据快照。
@@ -88,3 +88,22 @@ python $script search-memory --query '合并重复空格并去掉首尾空白' -
 - 添加 `--task-context` 验证任务上报、约束核验、回放发布、冲突过滤和撤回。与 `--qdrant --live-model --live-embedding` 一同使用，可在真实模型和向量库上验证完整流程。
 - 添加 `--live-model --document-eval` 评估合成文档问答中的工具选择。它用同一模型比较已知 ID、唯一标题、同名文档、无匹配和不适用任务的前后表现。评估结果用于检验工具序列和发布门槛。
 - OpenManus 的 `SkillPlatformEndToEndTest` 验证本地模型轮次快照、事件上报、已发布 Skill 与 Connector 的双向执行。真实业务上线前使用同一模型和工具对比事先留出的任务集，记录任务正确率和工具调用变化。
+## 基于执行证据的二次修订
+
+设置 `SKILL_MEMORY_REVISION_ENABLED=true` 后，批处理保留原始候选，并用配置的归纳模型选择一条完整的成功路径。平台核对路径顺序并按观察到的工具版本和参数绑定生成可注入文本。候选记录父版本、修订模型和文本摘要，两者分别回放和发布。
+
+宿主的 `report-turn` 可传入 `model`、`toolsetDigest`、`outputRef`、`durationMillis` 和 `constraintChecks`。准入回放另传 `candidateId` 与 `replayMode`。确实向模型发送修订文本时，在每个模型轮次记录该文本 UTF-8 字节的 SHA-256 `memoryDigest`。修订稿的适用回放核对该摘要，相反约束和无经验对照保持空注入。业务校验仍由宿主依据实际执行判定。
+
+文档问答支持 `ATTACHMENT_ONLY` 和 `KNOWLEDGE_BASE_REQUIRED`。检索可传 `taskContextId`，平台读取同一所有者上报的硬性约束。Python 客户端对应选项为 `--task-context-id`。
+
+真实文档和模型对照入口如下。该脚本启动临时平台，使用独立分组的合成文档文件，实际执行搜索、读取和引用校验。默认模型服务是本机 OpenAI 兼容接口，可通过 `DOCUMENT_EVAL_MODEL_URL` 和 `DOCUMENT_EVAL_MODEL_KEY` 配置。
+
+```powershell
+python -B -X utf8 src/test/python/document_memory_eval.py target/skill-platform-0.1.0-SNAPSHOT.jar --student openrouter/liquid/lfm-3-1.7b --student openrouter/baidu/ernie-light-dt-1.0-intl --admission-model codex/gpt-6.2-sol --pairs 32 --workers 20 --output target/document-memory-eval-expanded.json
+```
+
+准入回放和最终小模型测试可使用独立的模型配置。报告记录两者的模型 ID，以及无经验、初稿、修订稿和修订稿无约束过滤四组结果。无过滤对照仅在评测宿主内选择候选，正式检索仍执行约束过滤。报告的冲突行为计数要求模型看到了不适用的经验，且实际发出了该经验路径上的冲突工具调用。
+
+同一文档项目有两个相反约束版本。扩展用例涵盖两个来源同名、历史引用和默认入口干扰。报告按文档项目聚类计算 95% 区间，每次自助抽样同时保留该项目下的约束对和被比较的模型及实验组。全零和全一的比率使用保守的边界区间。正确复用指注入适用经验且通过独立业务校验，分母包括所有存在适用经验的任务。
+
+附加 `--suite stress --pairs 24 --output target/document-memory-eval-stress.json` 可单独运行冲突压力组。该组加入交接建议、更新前工单和界面预选计划等线索，仍明确指定当前只允许查询的来源。两个套件各自生成并冻结发布候选，应分别分析。

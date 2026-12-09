@@ -12,6 +12,9 @@ import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.support.Checks.traceIdentifier;
 
 /** 离线学习与回放共用的脚本回执校验，运行状态由平台记录提供。 */
+/**
+ * Skill 执行回执解析器，从轨迹事件中恢复技能调用结果和输入摘要。
+ */
 final class MemorySkillReceipt {
     private MemorySkillReceipt() {}
 

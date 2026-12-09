@@ -110,10 +110,10 @@ $skill = $versions[0].definition
 
 `skill-info` 显示版本契约，`match-skills` 根据业务输入返回候选，`run-status` 用已有运行 ID 查询。平台匹配为 `AUTO` 时，可给 `run` 添加 `--automatic --intent <意图>`。执行超时后，使用已有 `runId` 查询，或保留原请求 ID 和参数重试。输出结果包含实际 `status`、`runId` 和 `output`。
 
-OpenManus 侧启用 `SKILL_PLATFORM_ENABLED=true` 后，每次顶层 Agent 运行自动上报脱敏任务摘要、模型和工具轨迹、决策摘要。其他宿主在每轮任务结束的回调中后台执行 `report-turn`。管理台「采集记录」显示关联结果。 [宿主回调配置](src/main/外置angent-skill配置/references/host-trace.md#自动上报)
+Codex Agent 按逐轮协议先上报任务，回复前把脱敏轨迹和决策通过标准输入交给 `report-turn`，并关联原任务。OpenManus 侧启用 `SKILL_PLATFORM_ENABLED=true` 后由运行时自动上报。管理台「采集记录」显示关联结果。 [逐轮直传与宿主接入](src/main/外置angent-skill配置/references/host-trace.md#agent-主动上报)
 
 ```powershell
-python $script report-turn --input-file ./turn.json
+$turn | ConvertTo-Json -Depth 20 -Compress | python -X utf8 $script report-turn
 python $script search-memory normalize-text-whitespace --capability text.normalize 1 --require-constraint COLLAPSE_LINE_BREAKS
 ```
 

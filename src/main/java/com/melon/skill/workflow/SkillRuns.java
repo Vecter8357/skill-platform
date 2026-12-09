@@ -18,6 +18,9 @@ import java.util.UUID;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.workflow.SkillGraph.*;
 import static com.melon.skill.workflow.SkillModels.*;
+/**
+ * Skill 执行引擎，按工作流依赖执行节点，处理审批、重试、结果保存和失败状态。
+ */
 
 @Service
 public final class SkillRuns {

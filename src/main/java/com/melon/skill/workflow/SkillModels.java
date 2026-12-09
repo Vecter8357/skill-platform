@@ -8,6 +8,9 @@ import java.util.Map;
 import java.util.Set;
 
 import static com.melon.skill.support.Checks.traceIdentifier;
+/**
+ * Skill 领域模型集合，定义工作流、能力、匹配、执行和审批过程的数据结构。
+ */
 
 public final class SkillModels {
     private SkillModels() {}

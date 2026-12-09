@@ -19,6 +19,9 @@ import java.util.stream.Collectors;
 import static com.melon.skill.memory.MemoryRecords.*;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.support.Checks.traceIdentifier;
+/**
+ * 经验回放服务，对比基线轨迹与应用经验后的执行结果，验证候选经验是否有效。
+ */
 
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
@@ -27,7 +30,7 @@ final class MemoryReplay {
                 List<String> expectedTools) {}
     record Run(String traceId, int revision, String root, String inputDigest, String model,
                String toolsetDigest, boolean passed, List<String> tools, int failedCalls, long durationMillis,
-               MemoryTaskEvidence task, boolean constraintsPassed) {}
+               MemoryTaskEvidence task, boolean constraintsPassed, String memoryDigest) {}
     record Pair(String fixtureId, boolean applicable, List<String> expectedTools, Run baseline, Run memory) {}
     record Report(String id, String candidateId, boolean passed, int cases, int baselinePassed, int memoryPassed,
                   int baselineToolCorrect, int memoryToolCorrect, int baselineCalls, int memoryCalls,
@@ -64,23 +67,29 @@ final class MemoryReplay {
                     && traceIds.add(item.baselineTraceId()) && traceIds.add(item.memoryTraceId()), "不得复用回放运行");
             Run baseline = execution(candidate, item.baselineTraceId(), "BASELINE");
             Run memory = execution(candidate, item.memoryTraceId(), "WITH_MEMORY");
+            if (candidate.revision() != null) {
+                String expectedDigest = item.applicable() ? candidate.revision().memoryDigest() : null;
+                require(baseline.memoryDigest() == null && Objects.equals(memory.memoryDigest(), expectedDigest),
+                        "修订回放没有按用例适用性注入指定经验");
+            }
             require(baseline.inputDigest().equals(memory.inputDigest()) && baseline.model().equals(memory.model())
                     && baseline.toolsetDigest().equals(memory.toolsetDigest()), "两组回放必须使用相同输入、模型和工具配置");
             require(baseline.task().fingerprint().equals(memory.task().fingerprint()), "两组回放必须使用相同的任务约束");
             require(!item.applicable() || memory.task().required().containsAll(candidate.requiredConstraints()),
                     "适用回放缺少候选经验的已验证约束");
             require(!sourceRoots.contains(baseline.root()) && !sourceRoots.contains(memory.root())
-                    && !sourceDigests.contains(baseline.inputDigest()) && inputDigests.add(baseline.inputDigest()),
+                    && !sourceDigests.contains(baseline.inputDigest())
+                    && inputDigests.add(baseline.inputDigest() + "|" + baseline.task().fingerprint()),
                     "回放输入重复或已参与总结");
             evidence.add(new Pair(item.fixtureId(), item.applicable(), List.copyOf(item.expectedTools()), baseline, memory));
         }
         require(evidence.stream().anyMatch(Pair::applicable) && evidence.stream().anyMatch(item -> !item.applicable()),
                 "回放需要覆盖适用和不适用任务");
-        if (candidate.requiredConstraints().contains(MemoryTaskContext.Code.PRESERVE_LINE_BREAKS)
-                || candidate.requiredConstraints().contains(MemoryTaskContext.Code.COLLAPSE_LINE_BREAKS)) {
+        if (candidate.requiredConstraints().stream().anyMatch(code ->
+                MemoryTaskEvidence.conflict(Set.of(code), Set.of(MemoryTaskContext.Code.values())))) {
             require(evidence.stream().anyMatch(item -> !item.applicable()
                             && MemoryTaskEvidence.conflict(candidate.requiredConstraints(), item.memory().task().required())),
-                    "回放需要覆盖相反的换行约束");
+                    "回放需要覆盖相反的硬性约束");
         }
         int basePassed = (int) evidence.stream().filter(item -> item.baseline().passed()).count();
         int memoryPassed = (int) evidence.stream().filter(item -> item.memory().passed()).count();
@@ -135,6 +144,12 @@ final class MemoryReplay {
                 && Objects.equals(settings.validators().get(trace.intent()), proof.end().path("validator").textValue())
                 && proof.end().path("validator").isTextual(), "回放缺少配置的业务校验或运行耗时");
         var task = MemoryTaskEvidence.read(proof, tasks);
+        // The host reports the hash of the memory sent in the actual model requests.
+        var requests = events.stream().filter(entry -> "HOST".equals(entry.role())).map(MemoryTraceStore.Entry::event)
+                .filter(event -> event.type() == MemoryTrace.Type.MODEL_REQUEST).toList();
+        String injected = requests.getFirst().data().path("memoryDigest").textValue();
+        require(requests.stream().allMatch(event -> Objects.equals(event.data().path("memoryDigest").textValue(), injected)),
+                "回放各轮注入的经验不一致");
         var skillRuns = verifyInvocations(trace, proof, events);
         boolean constraintsPassed = task.requiredPassed() && (proof.tools().size() != 1 || skillRuns.size() != 1
                 || task.matchesPlatformResult(skillRuns.getFirst()));
@@ -145,7 +160,7 @@ final class MemoryReplay {
         return new Run(trace.id(), trace.revision(), trace.root(), proof.start().path("inputDigest").asText(),
                 proof.start().path("model").asText(), proof.start().path("toolsetDigest").asText(), passed, tools,
                 (int) proof.tools().stream().filter(event -> !event.data().path("successful").asBoolean()).count(),
-                proof.end().path("durationMillis").asLong(), task, constraintsPassed);
+                proof.end().path("durationMillis").asLong(), task, constraintsPassed, injected);
     }
 
     private List<SkillModels.Run> verifyInvocations(MemoryTraceStore.Trace trace, MemoryTraceProof proof, List<MemoryTraceStore.Entry> events) {

@@ -33,6 +33,9 @@ import java.util.zip.ZipOutputStream;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.workflow.SkillGraph.*;
 import static com.melon.skill.workflow.SkillModels.*;
+/**
+ * Skill 包管理服务，负责导出、签名、校验和导入技能归档。
+ */
 
 @Service
 final class SkillPackages {

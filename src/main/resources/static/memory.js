@@ -1,3 +1,4 @@
+// Skill Memory 页面脚本：负责经验检索、轨迹查看和数据管理界面。
 'use strict';
 
 const memoryLabels = {

@@ -10,6 +10,9 @@ import java.util.regex.Pattern;
 
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.support.Checks.traceIdentifier;
+/**
+ * Memory 事件轨迹模型，定义事件类型、字段校验和敏感字段过滤规则。
+ */
 
 public record MemoryTrace(String eventId, String traceId, String rootRequestId, String producerId, int sequence,
                            Type type, String intent, JsonNode data) {
@@ -30,7 +33,7 @@ public record MemoryTrace(String eventId, String traceId, String rootRequestId, 
         Set<String> fields = switch (type) {
             case TASK_STARTED -> Set.of("inputFields", "memoryVersions", "inputDigest", "replayMode",
                     "candidateId", "model", "toolsetDigest", "taskContextId");
-            case MODEL_REQUEST -> Set.of("round", "inputRef", "tools");
+            case MODEL_REQUEST -> Set.of("round", "inputRef", "tools", "memoryDigest");
             case MODEL_RESPONSE -> Set.of("round", "outputRef", "successful", "toolCalls", "toolNames");
             case TOOL_RESULT -> Set.of("round", "toolCallId", "modelToolName", "capabilityId", "capabilityVersion", "invocationId",
                     "inputFields", "outputFields", "inputRef", "outputRef", "successful", "bindings");
@@ -52,7 +55,7 @@ public record MemoryTrace(String eventId, String traceId, String rootRequestId, 
                         traceIdentifier(tool.getValue().textValue());
                     });
                 }
-                case "inputDigest", "toolsetDigest" -> require(field.getValue().isTextual()
+                case "inputDigest", "toolsetDigest", "memoryDigest" -> require(field.getValue().isTextual()
                         && field.getValue().asText().matches("[a-f0-9]{64}"), "无效的轨迹摘要");
                 case "model" -> require(field.getValue().isTextual()
                         && field.getValue().asText().matches("[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,119}"), "无效的模型标识");

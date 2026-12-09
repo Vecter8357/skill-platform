@@ -23,7 +23,7 @@
 
 宿主能实际验证约束时再给出判定。例如 `USE_PASTED_TEXT_ONLY` 需要输入来源记录，OpenManus 的通用回调当前返回 `UNKNOWN`。自动提供任务来源证据需由接入宿主实现。
 
-重试复用相同的 `reportId` 和内容。用户变更要求时提交新报告。首次收到的 `taskContextId` 用于绑定本轮执行。网络异常后，重新提交原报告可取回 ID。`report-task --flush-only` 仅汇总队列投递状态，需要关联决策时仍应使用原报告取得回执 ID。
+重试复用相同的 `reportId` 和内容。用户变更要求时提交新报告。首次收到的 `taskContextId` 用于绑定本轮执行。客户端最多等待平台 15 秒。返回 `TIMEOUT` 和 `queued: true` 时，原报告已保留在本地队列，主任务可以继续。网络恢复后，重新提交原报告可取回 ID。`report-task --flush-only` 重投本地队列并汇总投递状态，需要关联决策时仍应使用原报告取得回执 ID。
 
 ## 决策摘要
 

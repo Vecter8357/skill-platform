@@ -33,6 +33,7 @@ skill-platform:
     cache-ttl: ${SKILL_MATCH_CACHE_TTL:6h}
     top-k: ${SKILL_MATCH_TOP_K:10}
   memory:
+    revision-enabled: ${SKILL_MEMORY_REVISION_ENABLED:false}
     enabled: ${SKILL_MEMORY_ENABLED:true}
     admin-token: ${SKILL_MEMORY_ADMIN_TOKEN:vecter0001}
     min-samples: ${SKILL_MEMORY_MIN_SAMPLES:3}

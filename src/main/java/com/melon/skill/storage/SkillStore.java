@@ -11,6 +11,9 @@ import java.util.function.Supplier;
 
 @Component
 /** 版本化 JSON 记录与任务队列的 H2 存储。业务模块决定记录的类别与状态。 */
+/**
+ * Skill 元数据持久化服务，提供事务、版本、生命周期和 JSON 数据访问能力。
+ */
 public final class SkillStore {
     private final ObjectMapper json;
     private final JdbcTemplate jdbc;

@@ -42,6 +42,9 @@ import static io.qdrant.client.VectorsFactory.vectors;
 import static io.qdrant.client.WithPayloadSelectorFactory.include;
 
 /** Qdrant holds a derived index of published Memory views. H2 owns the canonical records. */
+/**
+ * Memory 向量索引适配器，负责创建 Qdrant 集合、写入经验向量并执行相似度检索。
+ */
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
 @ConditionalOnProperty(prefix = "skill-platform.memory.vector-store", name = "provider", havingValue = "qdrant")

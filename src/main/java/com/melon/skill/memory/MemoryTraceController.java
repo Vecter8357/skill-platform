@@ -16,6 +16,9 @@ import java.util.List;
 
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.support.Checks.traceIdentifier;
+/**
+ * Memory 轨迹控制器，接收事件并提供按权限查询轨迹和任务上下文的接口。
+ */
 
 @RestController
 @RequestMapping("/v1")

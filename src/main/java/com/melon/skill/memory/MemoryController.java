@@ -15,6 +15,9 @@ import java.util.List;
 
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.support.Checks.traceIdentifier;
+/**
+ * Memory 业务控制器，提供经验搜索、发布、反馈和回放相关 HTTP 接口。
+ */
 
 @RestController
 @RequestMapping("/v1")
@@ -92,8 +95,9 @@ final class MemoryController {
     }
 
     @PostMapping("/memories/search")
-    List<MemoryPublished.View> search(@RequestBody MemoryPublished.Search request) {
-        return published.search(request);
+    List<MemoryPublished.View> search(@RequestBody MemoryPublished.Search request,
+                                      @RequestHeader(name = "Authorization", required = false) String auth) {
+        return published.search(request, auth);
     }
 
     @GetMapping("/memories/{id}/versions/{version}")
@@ -102,8 +106,9 @@ final class MemoryController {
     }
 
     @PostMapping("/memories/search-similar")
-    List<MemorySimilaritySearch.Match> searchSimilar(@RequestBody MemorySimilaritySearch.Request request) {
-        return similarity.search(request);
+    List<MemorySimilaritySearch.Match> searchSimilar(@RequestBody MemorySimilaritySearch.Request request,
+                                                     @RequestHeader(name = "Authorization", required = false) String auth) {
+        return similarity.search(request, auth);
     }
 
     @PostMapping("/memory-admin/vector-index/rebuild")

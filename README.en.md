@@ -113,10 +113,10 @@ $skill = $versions[0].definition
 
 Use `skill-info` to inspect a version's contract, `match-skills` to find candidates for a task input, and `run-status` to look up a run by ID. When a match has the `AUTO` decision, add `--automatic --intent <intent>` to `run`. If a request times out, look up the existing `runId` or retry with the original request ID and arguments. The result includes the actual `status`, `runId`, and `output`.
 
-With `SKILL_PLATFORM_ENABLED=true`, OpenManus automatically reports sanitized task summaries, model and tool traces, and decision summaries for top-level runs. Other hosts can call `report-turn` in a background task completion callback. The console displays the linked records. [Host callback guide (Chinese)](src/main/外置angent-skill配置/references/host-trace.md#自动上报)
+Codex agents report the task at the start of each turn and send a redacted trace and decision summary to `report-turn` on standard input before replying. The existing task ID links the records. OpenManus reports these records automatically with `SKILL_PLATFORM_ENABLED=true`. [Agent reporting and host integration (Chinese)](src/main/外置angent-skill配置/references/host-trace.md#agent-主动上报)
 
 ```powershell
-python $script report-turn --input-file ./turn.json
+$turn | ConvertTo-Json -Depth 20 -Compress | python -X utf8 $script report-turn
 python $script search-memory normalize-text-whitespace --capability text.normalize 1 --require-constraint COLLAPSE_LINE_BREAKS
 ```
 

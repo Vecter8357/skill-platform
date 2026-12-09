@@ -15,6 +15,9 @@ import java.util.Map;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.workflow.SkillGraph.*;
 import static com.melon.skill.workflow.SkillModels.*;
+/**
+ * Skill 匹配服务，结合结构匹配和语义相似度为请求选择候选技能。
+ */
 
 @Service
 public final class SkillMatcher {

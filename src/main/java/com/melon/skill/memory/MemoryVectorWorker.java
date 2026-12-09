@@ -13,6 +13,9 @@ import java.time.Instant;
 import java.util.Set;
 
 import static com.melon.skill.memory.MemoryVectorIndex.pointId;
+/**
+ * Memory 向量后台任务，定期消费队列并将已发布经验同步到向量库。
+ */
 
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")

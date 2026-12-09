@@ -15,6 +15,9 @@ import java.time.Instant;
 import java.util.List;
 
 import static com.melon.skill.support.Checks.require;
+/**
+ * Memory 轨迹持久化服务，负责事件幂等写入、顺序校验和按轨迹读取。
+ */
 
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")

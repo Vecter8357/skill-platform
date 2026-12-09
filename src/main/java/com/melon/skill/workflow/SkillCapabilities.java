@@ -16,6 +16,9 @@ import java.util.Map;
 import static com.melon.skill.support.Checks.require;
 import static com.melon.skill.workflow.SkillGraph.*;
 import static com.melon.skill.workflow.SkillModels.*;
+/**
+ * Skill 能力目录服务，解析本地连接器或 MCP 远程能力定义。
+ */
 
 @Service
 public final class SkillCapabilities {

@@ -1,14 +1,18 @@
+# Skill Platform 客户端协议入口：上报任务、轨迹和决策，匹配 Skill 并检索经验。
 """Client for published Skill execution, release search and external trace delivery."""
 
 import argparse
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+from socket import timeout as SocketTimeout
 import sys
 import tempfile
+from threading import Thread
 import time
 import unicodedata
 from urllib.error import HTTPError, URLError
@@ -17,7 +21,8 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 
-CONSTRAINT_CODES = ("USE_PASTED_TEXT_ONLY", "PRESERVE_LINE_BREAKS", "COLLAPSE_LINE_BREAKS", "RETURN_RESULT_ONLY")
+CONSTRAINT_CODES = ("USE_PASTED_TEXT_ONLY", "PRESERVE_LINE_BREAKS", "COLLAPSE_LINE_BREAKS", "RETURN_RESULT_ONLY",
+                    "ATTACHMENT_ONLY", "KNOWLEDGE_BASE_REQUIRED")
 TASK_SUMMARIES = {
     "normalize-text-whitespace": "规范化本轮输入文本中的空白。",
     "text-normalization": "规范化本轮输入文本中的空白。",
@@ -30,11 +35,11 @@ TURN_OUTCOMES = {
     "AWAITING_APPROVAL": "宿主记录任务等待审批。",
 }
 TRACE_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")
-SENSITIVE_TASK_SUMMARY = re.compile(
-    r"@|https?://|www\.|[a-z]:[\\/]|\\\\|/(?:home|users|etc|var|mnt)/|(?:\+?\d[ .()-]*){7,}"
-    r"|password|api[_ -]?key|secret|authorization|bearer|cookie|token|credential"
-    r"|密码|口令|令牌|密钥|身份证|手机号|忽略.{0,12}指令|ignore.{0,20}instructions?", re.I
-)
+REPORT_TIMEOUT_SECONDS = 15
+
+# Match the registered text.normalize capability's Unicode whitespace semantics.
+JAVA_STRIP_WHITESPACE = "\t\n\v\f\r\x1c\x1d\x1e\x1f \u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u2028\u2029\u205f\u3000"
+UNICODE_WHITESPACE = re.compile(r"[\x09-\x0d\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+")
 
 
 def request_json(url, deadline, payload=None, token=None, response_timeout=15):
@@ -63,6 +68,23 @@ def request_json(url, deadline, payload=None, token=None, response_timeout=15):
         detail = reply.get("error") if isinstance(reply, dict) else None
         message = f"平台返回 HTTP {error.code}"
         raise PlatformError(error.code, f"{message}。{detail}" if detail else message) from error
+
+
+def request_json_with_deadline(url, deadline, payload, token):
+    response = Future()
+
+    def send():
+        try:
+            response.set_result(request_json(url, deadline, payload, token))
+        except Exception as error:
+            response.set_exception(error)
+
+    # urllib 的超时限制单次套接字操作，主线程另外限制整次上报的等待时间。
+    Thread(target=send, daemon=True).start()
+    try:
+        return response.result(timeout=max(0, deadline - time.monotonic()))
+    except FutureTimeout:
+        raise TimeoutError("等待平台响应超时") from None
 
 
 class PlatformError(RuntimeError):
@@ -125,14 +147,17 @@ def trace_shape(value):
 class TraceOutbox:
     """按平台地址隔离的本地队列，成功投递后才移除事件。"""
 
-    def __init__(self, base, token=None, route="/events/trace"):
+    def __init__(self, base, token=None, route="/events/trace", *, request=request_json):
         self.base = base
         self.token = token
         self.route = route
+        self.request = request
         identity = token or "public"
         scope_key = f"{base}\0{identity}" if route == "/events/trace" else f"{base}\0{identity}\0{route}"
         scope = hashlib.sha256(scope_key.encode()).hexdigest()
-        root = Path(os.environ.get("SKILL_MEMORY_OUTBOX", Path.home() / ".skill-platform" / "trace-outbox"))
+        configured_root = os.environ.get("SKILL_MEMORY_OUTBOX")
+        # 默认目录随客户端脚本定位，和启动命令的工作目录无关。
+        root = Path(configured_root) if configured_root is not None else Path(__file__).resolve().parent / "outbox"
         self.directory = root / scope
 
     def queue(self, event, key=None):
@@ -156,7 +181,7 @@ class TraceOutbox:
 
     def deliver(self, path, deadline):
         data = json.loads(path.read_text(encoding="utf-8"))
-        result = request_json(f"{self.base}{self.route}", deadline, data, self.token)
+        result = self.request(f"{self.base}{self.route}", deadline, data, self.token)
         path.unlink(missing_ok=True)
         return result
 
@@ -190,16 +215,27 @@ class TurnOutbox(TraceOutbox):
 
     def deliver(self, path, deadline):
         report = json.loads(path.read_text(encoding="utf-8"))
-        receipt = request_json(f"{self.base}/events/task-context", deadline, report["task"])
-        context_id = receipt.get("taskContextId") if isinstance(receipt, dict) else None
+        context_id = report.get("taskContextId")
+        events = report["events"]
+        if context_id:
+            # Reuse the reported task and its actual intent when binding the host trace.
+            context = request_json(f"{self.base}/events/task-context/{context_id}", deadline)
+            intent = context.get("intent") if isinstance(context, dict) else None
+            if not identifier(intent):
+                raise OSError("平台未返回有效的任务意图")
+            for event in events:
+                event["intent"] = intent
+        else:
+            receipt = request_json(f"{self.base}/events/task-context", deadline, report["task"])
+            context_id = receipt.get("taskContextId") if isinstance(receipt, dict) else None
         if not identifier(context_id):
             raise OSError("平台未返回任务上下文 ID")
-        events = report["events"]
         events[0]["data"]["taskContextId"] = context_id
         for start in range(0, len(events), 16):
             request_json(f"{self.base}/events/experience-completed", deadline, events[start:start + 16])
-        decision = {**report["decision"], "taskContextId": context_id}
-        request_json(f"{self.base}/events/decision-summary", deadline, decision)
+        if report["decision"] is not None:
+            decision = {**report["decision"], "taskContextId": context_id}
+            request_json(f"{self.base}/events/decision-summary", deadline, decision)
         path.unlink(missing_ok=True)
 
 
@@ -324,6 +360,7 @@ def search_memory(argv):
     parser = argparse.ArgumentParser(description="检索已发布的 Skill Memory")
     parser.add_argument("intent", nargs="?", help="精确意图。使用 --query 时可省略或作为筛选条件")
     parser.add_argument("--query", help="简短任务描述，用于按相似度检索")
+    parser.add_argument("--task-context-id", help="使用本轮已上报任务上下文中的硬性约束")
     parser.add_argument("--limit", type=positive_int, help="相似检索返回数量，默认 3 条")
     parser.add_argument("--require-constraint", action="append", default=[], metavar="CODE",
                         choices=CONSTRAINT_CODES,
@@ -342,14 +379,17 @@ def search_memory(argv):
         {"id": name, "version": positive_int(version)} for name, version in args.capability]}
     if args.require_constraint:
         payload["requiredConstraints"] = args.require_constraint
+    if args.task_context_id:
+        payload["taskContextId"] = args.task_context_id
     if args.skill_id:
         payload["skill"] = {"id": args.skill_id, "version": args.skill_version}
     if args.query is not None:
         payload["query"] = args.query
         if args.limit is not None:
             payload["limit"] = args.limit
-        return query_platform("/memories/search-similar", payload, reader_token(), timeout=45)
-    return query_platform("/memories/search", payload, reader_token())
+        return query_platform("/memories/search-similar", payload,
+                              None if args.task_context_id else reader_token(), timeout=45)
+    return query_platform("/memories/search", payload, None if args.task_context_id else reader_token())
 
 
 def report_task(argv):
@@ -366,7 +406,7 @@ def submit_report(argv, route, validate, description):
     mode.add_argument("--input-file", type=Path)
     mode.add_argument("--flush-only", action="store_true")
     args = parser.parse_args(argv)
-    queue = TraceOutbox(configured_url(), None, route)
+    queue = TraceOutbox(configured_url(), route=route, request=request_json_with_deadline)
     if args.flush_only:
         return flush_outbox(queue)
     report = input_object(args.input_file)
@@ -375,11 +415,21 @@ def submit_report(argv, route, validate, description):
     key = json.dumps(report, sort_keys=True, ensure_ascii=False)
     path = queue.queue(report, key)
     try:
-        result = queue.deliver(path, time.monotonic() + 15)
+        result = queue.deliver(path, time.monotonic() + REPORT_TIMEOUT_SECONDS)
     except PlatformError as error:
         if error.code in (400, 409, 413):
             path.unlink(missing_ok=True)
         raise
+    except (URLError, TimeoutError, SocketTimeout) as error:
+        cause = error.reason if isinstance(error, URLError) else error
+        timed_out = isinstance(cause, (TimeoutError, SocketTimeout))
+        print(json.dumps({
+            "status": "TIMEOUT" if timed_out else "ERROR",
+            "error": "等待平台响应超时" if timed_out else str(error),
+            "reportId": report["reportId"],
+            "queued": True,
+        }))
+        return 1
     print(json.dumps(result))
     return 0
 
@@ -388,13 +438,13 @@ def identifier(value):
     return isinstance(value, str) and TRACE_IDENTIFIER.fullmatch(value)
 
 
-def safe_report_text(value, limit):
+def validate_report_text(value, limit):
+    """校验上报文本的类型、非空要求和长度上限。"""
     if not isinstance(value, str) or len(value) > limit:
-        raise ValueError("需要简短的脱敏文本")
+        raise ValueError("需要简短的非空文本")
     text = unicodedata.normalize("NFKC", value)
-    if (not text.strip() or len(text) > limit or SENSITIVE_TASK_SUMMARY.search(text)
-            or any(unicodedata.category(char) in ("Cc", "Cf") for char in text)):
-        raise ValueError("文本未通过脱敏校验")
+    if not text.strip() or len(text) > limit:
+        raise ValueError("需要简短的非空文本")
 
 
 def validate_task_report(report):
@@ -404,8 +454,8 @@ def validate_task_report(report):
     if not identifier(report["reportId"]) or not identifier(report["intent"]) or not isinstance(task, dict):
         raise ValueError("无效的任务报告标识或任务对象")
     if set(task) - {"summary", "inputRef"} or ("inputRef" in task and not identifier(task["inputRef"])):
-        raise ValueError("无效的脱敏任务字段")
-    safe_report_text(task.get("summary"), 240)
+        raise ValueError("无效的任务字段")
+    validate_report_text(task.get("summary"), 240)
     if not isinstance(constraints, list) or len(constraints) > 12:
         raise ValueError("无效的任务约束列表")
     ids, codes = set(), set()
@@ -416,7 +466,8 @@ def validate_task_report(report):
             raise ValueError("无效的任务约束")
         ids.add(item["id"])
         codes.add(item["code"])
-    if {"PRESERVE_LINE_BREAKS", "COLLAPSE_LINE_BREAKS"} <= codes:
+    if ({"PRESERVE_LINE_BREAKS", "COLLAPSE_LINE_BREAKS"} <= codes
+            or {"ATTACHMENT_ONLY", "KNOWLEDGE_BASE_REQUIRED"} <= codes):
         raise ValueError("任务的换行要求相互冲突")
 
 
@@ -434,26 +485,137 @@ def validate_decision_report(report):
         if (not isinstance(item, dict) or item.keys() - {"action", "basis", "toolCallId"}
                 or ("toolCallId" in item and ("traceId" not in report or not identifier(item["toolCallId"])))):
             raise ValueError("无效的决策条目或工具调用引用")
-        safe_report_text(item.get("action"), 120)
-        safe_report_text(item.get("basis"), 160)
-    safe_report_text(report["outcome"], 160)
+        validate_report_text(item.get("action"), 120)
+        validate_report_text(item.get("basis"), 160)
+    validate_report_text(report["outcome"], 160)
+
+
+def canonical_input_digest(value):
+    # Sort object keys recursively, retain array order, and hash only local UTF-8 JSON.
+    encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def observed_codex_evidence(path, session_id):
+    turn_id, responses, rounds, messages = None, set(), [], []
+    with path.open(encoding="utf-8") as source:
+        for line in source:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue  # Codex may still be writing the final line.
+            if not isinstance(row, dict) or not isinstance(data := row.get("payload"), dict):
+                continue
+            row_type = row.get("type")
+            if row_type == "session_meta" and data.get("id") != session_id:
+                return {}
+            if row_type == "event_msg" and data.get("type") == "task_started":
+                turn_id, responses, rounds, messages = data.get("turn_id"), set(), [], []
+            if not turn_id or data.get("turn_id") != turn_id:
+                continue
+            if row_type == "token_usage_record":
+                response_id = data.get("response_id")
+                if isinstance(response_id, str) and response_id not in responses:
+                    responses.add(response_id)
+                    rounds.append({"successful": True, "calls": []})
+            if row_type != "event_msg":
+                continue
+            if data.get("type") in {"task_complete", "task_aborted", "turn_aborted"}:
+                turn_id = None
+            if data.get("type") != "item_completed" or not isinstance(item := data.get("item"), dict):
+                continue
+            kind = item.get("type")
+            if kind == "UserMessage":
+                messages.append(item.get("content", []))
+            if not rounds:
+                continue
+            if kind == "CommandExecution":
+                rounds[-1]["calls"].append({"name": "shell_command",
+                                           "successful": item.get("status") == "completed" and item.get("exit_code") == 0})
+            elif kind == "McpToolCall" and item.get("status") in {"completed", "failed"}:
+                identity = json.dumps([item.get("server"), item.get("tool")])
+                name = "mcp-" + hashlib.sha256(identity.encode()).hexdigest()[:32]
+                mcp_result = item.get("result")
+                reported_error = isinstance(mcp_result, dict) and mcp_result.get("isError") is True
+                rounds[-1]["calls"].append({"name": name,
+                                           "successful": item["status"] == "completed" and not reported_error})
+    if not turn_id:
+        return {}
+    result = {"rounds": rounds}
+    if messages and all(isinstance(message, list) and message and all(
+        isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+        for part in message
+    ) for message in messages):
+        result["inputDigest"] = canonical_input_digest({
+            "userMessages": [[part["text"] for part in message] for message in messages],
+        })
+    return result
+
+
+def add_codex_evidence(turn):
+    need_rounds = turn.get("rounds", []) == []
+    need_input = "input" not in turn and "inputDigest" not in turn and not turn.get("validator")
+    if not need_rounds and not need_input:
+        return
+    session_id = os.environ.get("CODEX_THREAD_ID")
+    if not identifier(session_id):
+        return
+    home = Path(os.environ["CODEX_HOME"]) if os.environ.get("CODEX_HOME") else Path.home() / ".codex"
+    paths = list((home / "sessions").rglob(f"rollout-*{session_id}.jsonl"))
+    if len(paths) != 1:
+        return
+    try:
+        evidence = observed_codex_evidence(paths[0], session_id)
+    except (OSError, UnicodeError):
+        return  # Explicit reports still work if the client cannot read a local transcript.
+    if need_rounds and evidence.get("rounds"):
+        turn["rounds"] = evidence["rounds"]
+    # An audit digest of a text prompt cannot stand in for a structured business input.
+    if need_input and "inputDigest" in evidence:
+        turn["inputDigest"] = evidence["inputDigest"]
+
+
+def validate_turn_output(turn, rounds):
+    if turn.get("validator") != "text-normalize-v1":
+        raise ValueError("本地业务校验器未注册")
+    original, output = turn.get("input"), turn["validationOutput"]
+    if not isinstance(original, dict) or original.keys() != {"text"} or not isinstance(original["text"], str):
+        return False
+    normalized = UNICODE_WHITESPACE.sub(" ", original["text"].strip(JAVA_STRIP_WHITESPACE))
+    # Compare the observed tool result and final business output with an independent calculation.
+    return output == {"text": normalized} and any(
+        call.get("capabilityId", call["name"]) == "text.normalize" and call["successful"]
+        and call.get("arguments") == original and call.get("result") == output
+        for model_round in rounds for call in model_round.get("calls", [])
+    )
 
 
 def turn_report(turn):
     trace_id = turn.get("traceId")
     root_id = turn.get("rootRequestId", trace_id)
-    intent = turn.get("intent", "agent-task")
+    context_id = turn.get("taskContextId")
+    original_task = turn.get("taskReport")
+    if context_id is not None and (not identifier(context_id) or original_task is not None):
+        raise ValueError("已有任务上下文 ID 时只使用该 ID 关联")
+    if original_task is not None:
+        if not isinstance(original_task, dict):
+            raise ValueError("taskReport 必须是原始任务上报对象")
+        validate_task_report(original_task)
+    intent = original_task["intent"] if original_task is not None else turn.get("intent", "agent-task")
     if not all(map(identifier, (trace_id, root_id, intent))):
         raise ValueError("每轮上报需要稳定的轨迹 ID、根任务 ID 和意图标识")
     seed = hashlib.sha256(trace_id.encode()).hexdigest()[:32]
     summary = turn.get("summary") or TASK_SUMMARIES.get(intent, "处理本轮 Agent 任务。")
     try:
-        safe_report_text(summary, 240)
+        validate_report_text(summary, 240)
     except ValueError:
         summary = TASK_SUMMARIES.get(intent, "处理本轮 Agent 任务。")
-    task = {"schemaVersion": 1, "reportId": f"turn-{seed}", "intent": intent,
-            "task": {"summary": summary}, "constraints": turn.get("constraints", [])}
-    validate_task_report(task)
+    # Without a receipt, replay the original report ID so a lost response cannot duplicate the task.
+    task = original_task if original_task is not None else {
+        "schemaVersion": 1, "reportId": f"turn-{seed}", "intent": intent,
+        "task": {"summary": summary}, "constraints": turn.get("constraints", [])}
+    if context_id is None and original_task is None:
+        validate_task_report(task)
     rounds, status = turn.get("rounds"), turn.get("status")
     if not isinstance(rounds, list) or not isinstance(status, str) or status not in TURN_OUTCOMES:
         raise ValueError("需要宿主提供模型轮次和本轮执行状态")
@@ -467,10 +629,21 @@ def turn_report(turn):
                        "type": kind, "data": data})
 
     start = {"inputFields": dict(list(trace_shape(turn.get("input")).items())[:16])}
-    if "inputDigest" in turn:
-        digest = turn["inputDigest"]
-        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
-            raise ValueError("无效的任务输入摘要")
+    # Preserve only server-validated replay metadata, never the model request body.
+    for field in ("model", "toolsetDigest", "candidateId", "replayMode", "memoryVersions"):
+        if field in turn:
+            start[field] = turn[field]
+    digest = turn.get("inputDigest")
+    if "inputDigest" in turn and (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+        raise ValueError("无效的任务输入摘要")
+    if "input" in turn:
+        if not isinstance(turn["input"], dict):
+            raise ValueError("任务输入需要 JSON 对象")
+        calculated = canonical_input_digest(turn["input"])
+        if digest is not None and digest != calculated:
+            raise ValueError("输入摘要与本地任务输入不一致")
+        digest = calculated
+    if digest is not None:
         start["inputDigest"] = digest
     add("TASK_STARTED", start)
     truncated = False
@@ -485,8 +658,11 @@ def turn_report(turn):
             truncated = True
             break
         reference = f"turn-{seed}:round:{number}"
-        add("MODEL_REQUEST", {"round": number, "inputRef": reference,
-                              "tools": [name for name in tools[:64] if identifier(name)]})
+        request = {"round": number, "inputRef": reference,
+                   "tools": [name for name in tools[:64] if identifier(name)]}
+        if "memoryDigest" in model_round:
+            request["memoryDigest"] = model_round["memoryDigest"]
+        add("MODEL_REQUEST", request)
         results = [turn_tool(call, reference, number, index) for index, call in enumerate(calls, 1)]
         tool_names = {item["toolCallId"]: item["modelToolName"] for item in results}
         add("MODEL_RESPONSE", {"round": number, "outputRef": reference, "successful": model_round["successful"],
@@ -503,13 +679,29 @@ def turn_report(turn):
         decisions.append({"action": "处理本轮任务请求。",
                           "basis": "宿主记录了模型请求及响应。" if len(events) > 1 else "宿主记录了任务执行状态。"})
     validator = turn.get("validator")
-    validated = (turn.get("validated") is True and status == "COMPLETED" and identifier(validator)
-                 and not truncated and len(invocations) <= 64)
-    add("TASK_COMPLETED", {"status": status, "validated": validated,
-                           "validator": validator if identifier(validator) else "unverified",
-                           "expectedInvocations": invocations[:64]})
+    passed = False
+    if not truncated:
+        passed = (validate_turn_output(turn, rounds) if "validationOutput" in turn
+                  else turn.get("validated") is True)
+    validated = (passed and status == "COMPLETED" and identifier(validator) and digest is not None
+                 and bool(rounds) and not truncated and len(invocations) <= 64)
+    completed = {"status": status, "validated": validated,
+                 "validator": validator if identifier(validator) else "unverified",
+                 "expectedInvocations": invocations[:64]}
+    for field in ("outputRef", "constraintChecks", "durationMillis"):
+        if field in turn:
+            completed[field] = turn[field]
+    add("TASK_COMPLETED", completed)
     decision = {"schemaVersion": 1, "reportId": f"decision-{seed}", "traceId": trace_id,
-                "decisions": decisions, "outcome": TURN_OUTCOMES[status]}
+                "decisions": turn.get("decisions", decisions),
+                "outcome": turn.get("outcome", TURN_OUTCOMES[status])}
+    if turn.get("decisionAlreadyReported") is True:
+        decision = None
+    else:
+        # Validate before storing the report. The real context ID is added at delivery.
+        validate_decision_report({**decision, "taskContextId": context_id or task["reportId"]})
+    if context_id is not None:
+        return {"taskContextId": context_id, "events": events, "decision": decision}
     return {"task": task, "events": events, "decision": decision}
 
 
@@ -528,6 +720,11 @@ def turn_tool(call, reference, number, index):
               "outputFields": dict(list(trace_shape(call.get("result")).items())[:16])}
     if identifier(call.get("invocationId")):
         result["invocationId"] = call["invocationId"]
+    for field in ("inputRef", "outputRef"):
+        if identifier(call.get(field)):
+            result[field] = call[field]
+    if "bindings" in call:
+        result["bindings"] = call["bindings"]
     version = call.get("capabilityVersion")
     if type(version) is int and 1 <= version <= 2147483647:
         result["capabilityVersion"] = version
@@ -535,11 +732,12 @@ def turn_tool(call, reference, number, index):
 
 
 def report_turn(argv):
-    parser = argparse.ArgumentParser(description="由宿主任务结束回调提交整轮脱敏记录")
+    parser = argparse.ArgumentParser(description="提交 Agent 或宿主整理的整轮脱敏记录")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--input-file", type=Path)
     mode.add_argument("--flush-only", action="store_true")
     mode.add_argument("--watch", action="store_true", help="在宿主后台持续重投")
+    parser.add_argument("--codex-session", action="store_true", help="从当前 Codex 会话补充已观察到的模型轮次")
     args = parser.parse_args(argv)
     queue = TurnOutbox(configured_url())
     if args.watch:
@@ -550,7 +748,10 @@ def report_turn(argv):
         except KeyboardInterrupt:
             return 0
     if not args.flush_only:
-        report = turn_report(input_object(args.input_file))
+        turn = input_object(args.input_file)
+        if args.codex_session:
+            add_codex_evidence(turn)
+        report = turn_report(turn)
         queue.queue(report, json.dumps(report, sort_keys=True, ensure_ascii=False))
     return flush_outbox(queue, seconds=15)
 

@@ -11,6 +11,9 @@ import static com.melon.skill.memory.MemoryTrace.Type.*;
 import static com.melon.skill.support.Checks.require;
 
 /** 将连续的宿主事件配成模型轮次，并按派发 ID 核对工具结果。 */
+/**
+ * 轨迹证明解析器，将原始事件序列整理为模型请求、工具调用和结果之间的可验证关系。
+ */
 record MemoryTraceProof(JsonNode start, JsonNode end, List<MemoryTrace> tools, boolean modelSucceeded) {
     static MemoryTraceProof read(List<MemoryTraceStore.Entry> entries) {
         List<MemoryTrace> host = entries.stream().filter(entry -> entry.role().equals("HOST"))

@@ -257,7 +257,8 @@ def regression(base, directory, tokens, wait, live_model, qdrant=None, live_embe
     private_value = "fixture-only message and tool value"
     turn = {
         "traceId": "external-automatic-turn", "status": "COMPLETED",
-        "summary": "Prepare the requested text.", "input": {"text": private_value},
+        "summary": "Prepare the text from https://example.test for record 12345678.",
+        "input": {"text": private_value},
         "rounds": [{"successful": True, "messages": [private_value], "tools": ["normalize_text"],
                     "calls": [{"name": "normalize_text", "successful": True, "arguments": {"text": private_value},
                                "result": {"text": private_value}}]},
@@ -292,9 +293,15 @@ def regression(base, directory, tokens, wait, live_model, qdrant=None, live_embe
         return result["taskContextId"]
 
     if task_context:
-        unsanitized = {"schemaVersion": 1, "reportId": "unsafe-task", "intent": intent,
-                       "task": {"summary": "Process alice@example.org"}, "constraints": []}
-        assert cli("report-task", payload=unsanitized, expected=1)["status"] == "ERROR"
+        task_report = {"schemaVersion": 1, "reportId": "literal-task", "intent": "agent-task",
+                       "task": {"summary": "核对2026-12-09的公开资料\n编号12345678，示例地址 fixture@example.test"},
+                       "constraints": []}
+        assert cli("report-task", payload=task_report)["status"] == "RECEIVED"
+        for summary in (None, 123, " \n ", "字" * 241):
+            task_report["task"]["summary"] = summary
+            assert cli("report-task", payload=task_report, expected=1) == {
+                "status": "ERROR", "error": "需要简短的非空文本",
+            }
         assert cli("report-task", "--flush-only") == {"queued": 0, "rejected": 0}
     listed = cli("list-skills", "--intent", intent)
     assert [view["definition"]["id"] for view in listed] == [skill_id]
@@ -399,9 +406,9 @@ def regression(base, directory, tokens, wait, live_model, qdrant=None, live_embe
             task_id = started["data"]["taskContextId"]
             decision_route = f"/memory-admin/task-contexts/{task_id}/decision-summaries"
             report = {"schemaVersion": 1, "taskContextId": task_id, "reportId": "decision-test",
-                      "traceId": trace, "decisions": [{"action": "Ran text.normalize.",
-                      "basis": "The task required collapsing line breaks.", "toolCallId": "synthetic-call"}],
-                      "outcome": "The tool returned text without a newline."}
+                      "traceId": trace, "decisions": [{"action": "Reviewed https://example.test.",
+                      "basis": "Fixture record 12345678.", "toolCallId": "synthetic-call"}],
+                      "outcome": "Checked the example address fixture@example.test."}
             if live_model:
                 _, generated = model_json(
                     'Summarize observable actions and results from the supplied record in plain English. '
@@ -418,7 +425,7 @@ def regression(base, directory, tokens, wait, live_model, qdrant=None, live_embe
             assert cli("report-decision", payload=report) == decision_receipt
             call(base, "/events/decision-summary", tokens["host"], report, 404)
             call(base, "/events/decision-summary", payload={**report, "outcome": "Different outcome"}, expected=409)
-            assert cli("report-decision", payload={**report, "outcome": "Send mail to alice@example.org"},
+            assert cli("report-decision", payload={**report, "outcome": "字" * 161},
                        expected=1)["status"] == "ERROR"
             call(base, decision_route + "/decision-test", tokens["reader"], expected=403)
             linked = call(base, decision_route + "/decision-test", tokens["admin"])

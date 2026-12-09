@@ -9,6 +9,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static com.melon.skill.memory.MemoryRecords.*;
+/**
+ * Memory 工作状态存储，负责临时任务和批处理状态的 JSON 序列化与持久化。
+ */
 
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")

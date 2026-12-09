@@ -10,6 +10,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+/**
+ * Skill Memory 的访问控制服务，区分宿主与脚本事件，并通过令牌校验管理员权限。
+ */
 
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
