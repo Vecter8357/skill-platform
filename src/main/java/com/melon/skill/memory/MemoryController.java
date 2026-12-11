@@ -1,161 +1,99 @@
 package com.melon.skill.memory;
 
 import com.melon.skill.access.MemoryAccess;
-import com.melon.skill.storage.SkillStore;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.core.task.TaskExecutor;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
-import static com.melon.skill.support.Checks.require;
-import static com.melon.skill.support.Checks.traceIdentifier;
-/**
- * Memory 业务控制器，提供经验搜索、发布、反馈和回放相关 HTTP 接口。
- */
-
+/** 一个 Skill 目录，公开读取与人工发布分别授权。 */
 @RestController
 @RequestMapping("/v1")
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
-final class MemoryController {
+public final class MemoryController {
+    public record Match(String intent, String query, String taskContextId) {}
+    record Batch(List<String> legacyCandidates, List<String> traceIds, String reprocessId) {}
+    record Confirmation(boolean confirmed) {}
+
     private final MemoryAccess access;
-    private final MemoryWorkStore work;
-    private final MemoryPublished published;
+    private final AgentSkills skills;
+    private final MemoryTaskInbox tasks;
     private final MemoryBatchProcessor batch;
-    private final TaskExecutor executor;
-    private final MemoryTraceStore traces;
-    private final SkillStore store;
-    private final MemorySimilaritySearch similarity;
-    private final ObjectProvider<MemoryVectorWorker> vectorWorker;
+    private final MemoryModel model;
 
-    MemoryController(MemoryAccess access, MemoryWorkStore work, MemoryPublished published, MemoryBatchProcessor batch,
-                     @Qualifier("applicationTaskExecutor") TaskExecutor executor, MemoryTraceStore traces, SkillStore store,
-                     MemorySimilaritySearch similarity, ObjectProvider<MemoryVectorWorker> vectorWorker) {
+    MemoryController(MemoryAccess access, AgentSkills skills, MemoryTaskInbox tasks,
+                     MemoryBatchProcessor batch, MemoryModel model) {
         this.access = access;
-        this.work = work;
-        this.published = published;
+        this.skills = skills;
+        this.tasks = tasks;
         this.batch = batch;
-        this.executor = executor;
-        this.traces = traces;
-        this.store = store;
-        this.similarity = similarity;
-        this.vectorWorker = vectorWorker;
+        this.model = model;
     }
 
-    @PostMapping("/memory-admin/batches")
-    ResponseEntity<Void> process(@RequestHeader(name = "Authorization", required = false) String auth) {
-        access.requireAdmin(auth);
-        executor.execute(batch::process);
-        return ResponseEntity.accepted().build();
-    }
+    @GetMapping("/skills")
+    public List<AgentSkills.View> catalog() { return skills.catalog(); }
 
-    @GetMapping("/memory-admin/batches")
-    java.util.Map<String, Object> status(@RequestHeader(name = "Authorization", required = false) String auth) {
-        access.requireAdmin(auth);
-        return java.util.Map.of("running", batch.busy(), "traces", traces.counts());
-    }
+    @GetMapping("/skills/{id}/versions/{version}")
+    public AgentSkills.View get(@PathVariable String id, @PathVariable int version) { return skills.published(id, version); }
 
-    @GetMapping("/memory-admin/candidates")
-    List<MemoryRecords.Candidate> candidates(@RequestHeader(name = "Authorization", required = false) String auth) {
-        access.requireAdmin(auth);
-        return work.candidates();
-    }
+    @GetMapping(value = "/skills/{id}/versions/{version}/content", produces = "text/markdown;charset=UTF-8")
+    String content(@PathVariable String id, @PathVariable int version) { return get(id, version).content(); }
 
-    @PostMapping("/memory-admin/candidates/{id}/publish")
-    MemoryPublished.View publish(@RequestHeader(name = "Authorization", required = false) String auth,
-                                 @PathVariable String id, @RequestBody MemoryPublished.Review review) {
-        access.requireAdmin(auth);
-        return published.publish(id, review);
-    }
-
-    @PostMapping("/memory-admin/candidates/{id}/replay")
-    MemoryReplay.Report replay(@RequestHeader(name = "Authorization", required = false) String auth,
-                               @PathVariable String id, @RequestBody List<MemoryReplay.Case> cases) {
-        access.requireAdmin(auth);
-        return published.evaluate(id, cases);
-    }
-
-    @PostMapping("/memory-admin/memories/{id}/versions/{version}/disable")
-    void disable(@RequestHeader(name = "Authorization", required = false) String auth,
-                 @PathVariable String id, @PathVariable int version) {
-        access.requireAdmin(auth);
-        published.disable(id, version);
-    }
-
-    @PostMapping("/memory-admin/memories/{id}/versions/{version}/activate")
-    MemoryPublished.View activate(@RequestHeader(name = "Authorization", required = false) String auth,
-                                  @PathVariable String id, @PathVariable int version) {
-        access.requireAdmin(auth);
-        return published.activate(id, version);
-    }
-
-    @PostMapping("/memories/search")
-    List<MemoryPublished.View> search(@RequestBody MemoryPublished.Search request,
+    @PostMapping("/skills/match")
+    public List<AgentSkills.View> match(@RequestBody Match request,
                                       @RequestHeader(name = "Authorization", required = false) String auth) {
-        return published.search(request, auth);
-    }
-
-    @GetMapping("/memories/{id}/versions/{version}")
-    MemoryPublished.View get(@PathVariable String id, @PathVariable int version) {
-        return published.get(id, version);
-    }
-
-    @PostMapping("/memories/search-similar")
-    List<MemorySimilaritySearch.Match> searchSimilar(@RequestBody MemorySimilaritySearch.Request request,
-                                                     @RequestHeader(name = "Authorization", required = false) String auth) {
-        return similarity.search(request, auth);
-    }
-
-    @PostMapping("/memory-admin/vector-index/rebuild")
-    ResponseEntity<Void> rebuildVectorIndex(@RequestHeader(name = "Authorization", required = false) String auth) {
-        access.requireAdmin(auth);
-        var worker = vectorWorker.getIfAvailable();
-        if (worker == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Skill Memory 向量检索未启用");
-        worker.requestRebuild();
-        return ResponseEntity.accepted().build();
-    }
-
-    @PostMapping("/memory-feedback")
-    ResponseEntity<Void> feedback(@RequestHeader(name = "Authorization", required = false) String auth,
-                                  @RequestBody Feedback request) {
-        boolean correction = "SOURCE_INVALIDATED".equals(request.kind());
-        if (correction) access.requireAdmin(auth);
-        for (String id : new String[]{request.eventId(), request.traceId(), request.memoryId(), request.validator()}) {
-            traceIdentifier(id);
+        var catalog = skills.catalog();
+        if (catalog.isEmpty()) return List.of();
+        var exact = catalog.stream().filter(item -> item.taskType().equals(request.intent())).toList();
+        if (!exact.isEmpty()) return exact;
+        String query = request.query();
+        if ((query == null || query.isBlank()) && request.taskContextId() != null) {
+            query = tasks.find(request.taskContextId()).filter(item -> item.owner().equals(MemoryAccess.owner(auth)))
+                    .map(item -> item.context().task().summary()).orElse(null);
         }
-        require(request.version() > 0 && request.outcome() != null
-                        && java.util.Set.of("PASSED", "FAILED", "UNVERIFIED").contains(request.outcome()),
-                "无效的经验反馈");
-        require(request.kind() == null || "OUTCOME".equals(request.kind()) || correction, "未知的反馈类型");
-        store.transaction(() -> {
-            var previous = store.get("memory-feedback", request.eventId(), 0, Feedback.class);
-            if (previous.isPresent()) {
-                if (!previous.get().equals(request)) {
-                    throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT);
-                }
-                return null;
-            }
-            if (correction) {
-                require("FAILED".equals(request.outcome())
-                        && published.hasEvidence(request.memoryId(), request.version(), request.traceId()),
-                        "纠正必须关联已发布版本的来源证据");
-                traces.revoke(request.traceId());
-            } else published.requireRelease(request.memoryId(), request.version());
-            store.save("memory-feedback", request.eventId(), 0, request);
-            return null;
-        });
-        return ResponseEntity.accepted().build();
+        if (query == null || query.isBlank()) return List.of();
+        String taskType = model.match(query, catalog);
+        return catalog.stream().filter(item -> item.taskType().equals(taskType)).toList();
     }
 
-    record Feedback(String eventId, String traceId, String memoryId, int version, String validator, String outcome, String kind) {}
+    @GetMapping("/skill-admin/versions")
+    List<AgentSkills.Version> versions(@RequestHeader(name = "Authorization", required = false) String auth) {
+        access.requireAdmin(auth);
+        return skills.versions();
+    }
+
+    @PostMapping("/skill-admin/batches")
+    MemoryBatchProcessor.BatchResult process(@RequestHeader(name = "Authorization", required = false) String auth,
+                                            @RequestBody(required = false) Batch request) {
+        access.requireAdmin(auth);
+        if (request == null) return batch.process(List.of());
+        return batch.process(request.legacyCandidates() == null ? List.of() : request.legacyCandidates(),
+                request.traceIds() == null ? List.of() : request.traceIds(), request.reprocessId());
+    }
+
+    @PostMapping("/skill-admin/versions/{id}/{version}/publish")
+    AgentSkills.View publish(@RequestHeader(name = "Authorization", required = false) String auth,
+                             @PathVariable String id, @PathVariable int version, @RequestBody Confirmation confirmation) {
+        access.requireAdmin(auth);
+        if (confirmation == null || !confirmation.confirmed()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "需要管理员明确确认发布");
+        }
+        return skills.publish(id, version);
+    }
 
     @ExceptionHandler(IllegalArgumentException.class)
-    ResponseEntity<Void> invalid() {
-        return ResponseEntity.badRequest().build();
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    java.util.Map<String, String> invalid(IllegalArgumentException error) {
+        return java.util.Map.of("error", error.getMessage() == null ? "请求无效" : error.getMessage());
+    }
+
+    @ExceptionHandler(RestClientException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    java.util.Map<String, String> modelUnavailable() {
+        return java.util.Map.of("error", "模型服务暂不可用");
     }
 }

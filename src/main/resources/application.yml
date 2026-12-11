@@ -15,65 +15,17 @@ spring:
       max-file-size: 4MB
       max-request-size: 5MB
 skill-platform:
-  connectors:
-    openmanus: ${OPENMANUS_SKILL_CONNECTOR:http://127.0.0.1:8898/api/skill-connector}
-  embedding-url: ${SKILL_EMBEDDING_URL:https://api.siliconflow.cn/v1}
-  embedding-model: ${SKILL_EMBEDDING_MODEL:BAAI/bge-m3}
-  embedding-key: ${GJLD_EMBEDDING:}
   mcp:
     server-enabled: ${SKILL_MCP_SERVER_ENABLED:true}
-    clients: {}
-  matching:
-    structure-weight: ${SKILL_MATCH_STRUCTURE_WEIGHT:0.6}
-    similarity-weight: ${SKILL_MATCH_SIMILARITY_WEIGHT:0.4}
-    min-score: ${SKILL_MATCH_MIN_SCORE:0.88}
-    auto-score: ${SKILL_MATCH_AUTO_SCORE:0.94}
-    auto-margin: ${SKILL_MATCH_AUTO_MARGIN:0.02}
-    cache-max-size: ${SKILL_MATCH_CACHE_MAX_SIZE:2048}
-    cache-ttl: ${SKILL_MATCH_CACHE_TTL:6h}
-    top-k: ${SKILL_MATCH_TOP_K:10}
   memory:
-    revision-enabled: ${SKILL_MEMORY_REVISION_ENABLED:false}
     enabled: ${SKILL_MEMORY_ENABLED:true}
     admin-token: ${SKILL_MEMORY_ADMIN_TOKEN:vecter0001}
-    min-samples: ${SKILL_MEMORY_MIN_SAMPLES:3}
     batch-size: ${SKILL_MEMORY_BATCH_SIZE:12}
     settle-delay: ${SKILL_MEMORY_SETTLE_DELAY:600s}
-    incomplete-after: ${SKILL_MEMORY_INCOMPLETE_AFTER:24h}
     schedule-ms: ${SKILL_MEMORY_BATCH_INTERVAL_MS:86400000}
-    validators:
-      normalize-text-whitespace: text-normalize-v1
-      document-qa: document-citations-v1
-    vector-store:
-      provider: ${SKILL_MEMORY_VECTOR_STORE_PROVIDER:disabled}
-      poll-ms: ${SKILL_MEMORY_VECTOR_POLL_MS:2000}
-      recheck: ${SKILL_MEMORY_VECTOR_RECHECK:60s}
-      retry-delay: ${SKILL_MEMORY_VECTOR_RETRY_DELAY:10s}
-      min-score: ${SKILL_MEMORY_VECTOR_MIN_SCORE:0.45}
-      embedding:
-        url: ${SKILL_MEMORY_EMBEDDING_URL:${SKILL_EMBEDDING_URL:https://api.siliconflow.cn/v1/embeddings}}
-        model: ${SKILL_MEMORY_EMBEDDING_MODEL:${SKILL_EMBEDDING_MODEL:BAAI/bge-m3}}
-        api-key: ${SKILL_MEMORY_EMBEDDING_KEY:${GJLD_EMBEDDING:}}
-        timeout: ${SKILL_MEMORY_EMBEDDING_TIMEOUT:8s}
-      qdrant:
-        host: ${QDRANT_HOST:localhost}
-        port: ${QDRANT_GRPC_PORT:6334}
-        use-tls: ${QDRANT_USE_TLS:false}
-        api-key: ${SKILL_MEMORY_QDRANT_API_KEY:${QDRANT_API_KEY:}}
-        collection-name: ${SKILL_MEMORY_QDRANT_COLLECTION:skill_memory_published_bge_m3_v1}
-        dimension: ${SKILL_MEMORY_QDRANT_DIMENSION:1024}
-        distance: ${SKILL_MEMORY_QDRANT_DISTANCE:COSINE}
-        on-disk: ${SKILL_MEMORY_QDRANT_ON_DISK:false}
-        auto-create-collection: ${SKILL_MEMORY_QDRANT_AUTO_CREATE_COLLECTION:true}
-        timeout: ${QDRANT_TIMEOUT:10s}
     model:
       api-key: ${LINSHICHE_API_KEY:magpie}
       model-name: ${ZHIPU_MODEL_NAME:codex/gpt-6.2-sol}
       temperature: 0.0
       base-url: ${ZHIPU_BASE_URL:http://127.0.0.1:3425/v1}
       timeout: ${ZHIPU_TIMEOUT:600s}
-      image-generation:
-        enabled: ${ZHIPU_IMAGE_GENERATION_ENABLED:false}
-        model-name: ${ZHIPU_IMAGE_MODEL:}
-        base-url: ${ZHIPU_IMAGE_BASE_URL:}
-        timeout: ${ZHIPU_IMAGE_TIMEOUT:300s}

@@ -1,51 +1,52 @@
 # 任务上下文上报
 
-按 [逐轮协议](../SKILL.md) 执行的 Agent 和需要在执行前取得上下文 ID 的宿主，使用 `run_skill.py report-task`。配置 `SKILL_PLATFORM_URL`，通过标准输入或 `--input-file` 传入脱敏 JSON。宿主负责整轮采集时见 [宿主回调](host-trace.md#自动上报)。
+按[逐轮协议](../SKILL.md)在每条新用户消息开始时运行 `python -X utf8 run_skill.py report-task`。客户端从标准输入或 `--input-file` 指定的文件读取一个 JSON 对象，提交到 `POST /v1/events/task-context`。以下是一轮文档问答的示例，实际使用时为每轮生成新的标识。
 
 ```json
 {
   "schemaVersion": 1,
   "reportId": "report-81ac",
-  "intent": "normalize-text-whitespace",
-  "task": {"summary": "合并粘贴文本中的重复空格。", "inputRef": "input-81ac"},
-  "constraints": [{"id": "c1", "level": "REQUIRED", "code": "USE_PASTED_TEXT_ONLY"}]
+  "intent": "document-qa",
+  "task": {"summary": "从上传的变更单提取维护窗口，只返回起止时间。", "inputRef": "attachment-81ac"},
+  "constraints": [
+    {"id": "c1", "level": "REQUIRED", "code": "ATTACHMENT_ONLY"},
+    {"id": "c2", "level": "REQUIRED", "code": "RETURN_RESULT_ONLY"}
+  ]
 }
 ```
 
-摘要最多 240 个字符。业务原文、个人信息、凭据和绝对路径保存在宿主。可选的 `inputRef` 使用宿主的短引用。只填用户明确提出的约束，最多 12 条。`level` 可为 `REQUIRED` 或 `PREFERENCE`。没有约束时传空数组。
+`schemaVersion` 填整数 `1`。`reportId`、`intent` 和 `task.summary` 必填，摘要最多 240 字。`inputRef` 可选，用宿主能定位原始资料的短标识。协议标识以英文字母或数字开头，可包含英文字母、数字、点、下划线、冒号和连字符，最长 120 个字符。
+
+`constraints` 可省略或传空数组。只记录用户提出的约束，最多 12 条，`id` 和 `code` 在同一份报告内各自唯一。`level` 用 `REQUIRED` 表示要求，用 `PREFERENCE` 表示偏好。
 
 | `code` | 含义 |
 | --- | --- |
-| `USE_PASTED_TEXT_ONLY` | 只使用本轮粘贴的文本 |
+| `USE_PASTED_TEXT_ONLY` | 只使用用户粘贴的文本 |
 | `PRESERVE_LINE_BREAKS` | 保留输入换行 |
 | `COLLAPSE_LINE_BREAKS` | 折叠输入换行 |
 | `RETURN_RESULT_ONLY` | 仅返回处理结果 |
+| `ATTACHMENT_ONLY` | 只使用附件 |
+| `KNOWLEDGE_BASE_REQUIRED` | 需要使用知识库 |
 
-宿主能实际验证约束时再给出判定。例如 `USE_PASTED_TEXT_ONLY` 需要输入来源记录，OpenManus 的通用回调当前返回 `UNKNOWN`。自动提供任务来源证据需由接入宿主实现。
-
-重试复用相同的 `reportId` 和内容。用户变更要求时提交新报告。首次收到的 `taskContextId` 用于绑定本轮执行。客户端最多等待平台 15 秒。返回 `TIMEOUT` 和 `queued: true` 时，原报告已保留在本地队列，主任务可以继续。网络恢复后，重新提交原报告可取回 ID。`report-task --flush-only` 重投本地队列并汇总投递状态，需要关联决策时仍应使用原报告取得回执 ID。
+平台收件后返回 HTTP 202，响应含 `taskContextId` 和 `status`（`RECEIVED`）。用该 ID 匹配 Skill，并保存完整原报文供 `report-turn` 关联。若首次提交超时，用同一身份重发相同的 `reportId` 和内容即可取回同一个 ID。同一身份用原 `reportId` 提交不同内容会收到 HTTP 409。`report-task --flush-only` 返回队列计数，需要取回 ID 时直接重交原报文。
 
 ## 决策摘要
 
-任务结束后，在后台静默把本轮决策摘要通过标准输入或 `--input-file` 传给 `run_skill.py report-decision`。
+使用 `report-turn` 时，把 `decisions` 和 `outcome` 放入整轮 JSON，客户端会补齐报告 ID、轨迹 ID 和任务上下文。使用[宿主事件上报](host-trace.md#任务关联与事件)时，在回复前另行运行 `python -X utf8 run_skill.py report-decision`，通过标准输入或 `--input-file` 提交到 `POST /v1/events/decision-summary`。
 
 ```json
 {
   "schemaVersion": 1,
   "reportId": "decision-81ac",
-  "taskContextId": "<report-task 返回的 ID>",
-  "traceId": "host-run-81ac",
+  "taskContextId": "9d528799-3844-43b3-a381-0158d97283bd",
+  "traceId": "trace-81ac",
   "decisions": [
-    {
-      "action": "调用 text.normalize 合并空白。",
-      "basis": "用户要求折叠换行，工具契约说明会合并连续空白。",
-      "toolCallId": "call-1"
-    }
+    {"action": "从变更单读取维护窗口。", "basis": "用户指定附件为唯一来源，附件中列出了开始与结束时间。", "toolCallId": "r1-call-1"}
   ],
-  "outcome": "工具成功返回，宿主核对输出中的换行已折叠。"
+  "outcome": "已返回变更单列出的维护起止时间。"
 }
 ```
 
-填写 1 至 6 条已发生的动作。每条 `action` 最多 120 字，`basis` 最多 160 字，整体 `outcome` 最多 160 字。依据取自用户明确要求、工具契约、实际回执或校验结果。失败时如实记录失败。未知的 `traceId` 或 `toolCallId` 省略。
+将示例 `taskContextId` 换成本轮实际回执。填写 1 至 6 条已发生的动作。`action` 最多 120 字，`basis` 和整体 `outcome` 各最多 160 字。`basis` 写用户约束、可见资料、工具返回或实际检查结果，`outcome` 写交付结果、失败原因或等待事项。已知轨迹或工具调用时填写相应 `traceId`、`toolCallId`，未知时省略对应字段。
 
-重试复用相同 `reportId` 和内容。可用 `report-decision --flush-only` 重投待发送报告。管理员通过 `GET /v1/memory-admin/task-contexts/{taskId}/decision-summaries/{reportId}` 查看。平台校验摘要引用的宿主轨迹、任务上下文和工具调用 ID；摘要文字供内部审核参考，业务成功与学习资格仍以已验证轨迹为准。
+用与任务上报相同的身份提交决策摘要。平台按 `taskContextId` 和 `reportId` 幂等收件，返回这两个标识及 `status`（`RECEIVED`）。`traceId` 用于将摘要关联到对应轨迹，供模型结合任务描述归纳 Skill 草稿。网络恢复后用 `report-decision --flush-only` 重投决策队列。

@@ -51,11 +51,6 @@ final class MemoryTraceController {
         return ResponseEntity.accepted().body(taskInbox.accept(authorization, MemoryTaskContext.read(data)));
     }
 
-    @GetMapping("/events/task-context/{id}")
-    MemoryTaskContext taskContext(@PathVariable String id) {
-        return context(id);
-    }
-
     @GetMapping("/memory-admin/task-contexts/{id}")
     MemoryTaskContext adminContext(@RequestHeader(name = "Authorization", required = false) String authorization,
                                    @PathVariable String id) {
@@ -87,11 +82,11 @@ final class MemoryTraceController {
     }
 
     @GetMapping("/memory-admin/task-contexts/{taskId}/decision-summaries/{reportId}")
-    MemoryDecisionSummaries.Review decisionSummary(
+    MemoryDecisionSummaries.Summary decisionSummary(
             @RequestHeader(name = "Authorization", required = false) String authorization,
             @PathVariable String taskId, @PathVariable String reportId) {
         access.requireAdmin(authorization);
-        return decisions.review(taskId, reportId);
+        return decisions.get(taskId, reportId);
     }
 
     @GetMapping("/memory-admin/task-contexts/{taskId}/decision-summaries")
@@ -139,14 +134,6 @@ final class MemoryTraceController {
         require(events != null, "缺少轨迹批次");
         traces.acceptAll(Arrays.asList(events));
         return ResponseEntity.accepted().build();
-    }
-
-    @PostMapping("/memory-admin/traces/{id}/revoke")
-    void revoke(@RequestHeader(name = "Authorization", required = false) String authorization, @PathVariable String id) {
-        access.requireAdmin(authorization);
-        traceIdentifier(id);
-        if (traces.find(id) == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        traces.revoke(id);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

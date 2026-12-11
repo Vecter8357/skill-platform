@@ -34,7 +34,6 @@ public final class MemoryDecisionSummaries {
     record Summary(int schemaVersion, String taskContextId, String reportId, String traceId,
                    List<Decision> decisions, String outcome) {}
     public record Receipt(String taskContextId, String reportId, String status) {}
-    record Review(Summary summary, String traceStatus) {}
     private record IndexedSummary(String key, Summary summary, Timestamp receivedAt) {}
 
     private final SkillStore store;
@@ -53,6 +52,8 @@ public final class MemoryDecisionSummaries {
                 )
                 """);
         jdbc.execute("CREATE INDEX IF NOT EXISTS memory_decision_task_idx ON memory_decision_index(task_context_id,received_at)");
+        jdbc.execute("ALTER TABLE memory_decision_index ADD COLUMN IF NOT EXISTS trace_id VARCHAR(120)");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS memory_decision_trace_idx ON memory_decision_index(task_context_id,trace_id,received_at)");
         // Bind reports accepted before the admin list was added to the task they belong to.
         store.transaction(() -> {
             for (var row : jdbc.query("""
@@ -62,6 +63,14 @@ public final class MemoryDecisionSummaries {
                     )
                     """, (rs, n) -> new IndexedSummary(rs.getString(1), decode(rs.getString(2)), rs.getTimestamp(3)), CATEGORY)) {
                 index(row.key(), row.summary(), row.receivedAt());
+            }
+            for (var row : jdbc.query("""
+                    SELECT i.document_id,s.payload,i.received_at FROM memory_decision_index i
+                    JOIN skill_documents s ON s.document_id=i.document_id
+                    WHERE s.category=? AND s.revision=0 AND i.trace_id IS NULL
+                    """, (rs, n) -> new IndexedSummary(rs.getString(1), decode(rs.getString(2)), rs.getTimestamp(3)), CATEGORY)) {
+                jdbc.update("UPDATE memory_decision_index SET trace_id=? WHERE document_id=?",
+                        traceIndexValue(row.summary()), row.key());
             }
             return null;
         });
@@ -80,6 +89,7 @@ public final class MemoryDecisionSummaries {
             if (prev.isEmpty()) {
                 store.save(CATEGORY, key, 0, summary);
                 index(key, summary, Timestamp.from(Instant.now()));
+                if (summary.traceId() != null) traces.changed(summary.traceId());
             }
             return new Receipt(summary.taskContextId(), summary.reportId(), "RECEIVED");
         });
@@ -94,37 +104,33 @@ public final class MemoryDecisionSummaries {
     }
 
     private void index(String key, Summary summary, Timestamp receivedAt) {
-        jdbc.update("INSERT INTO memory_decision_index (document_id,task_context_id,received_at) VALUES (?,?,?)",
-                key, summary.taskContextId(), receivedAt);
+        jdbc.update("INSERT INTO memory_decision_index (document_id,task_context_id,received_at,trace_id) VALUES (?,?,?,?)",
+                key, summary.taskContextId(), receivedAt, traceIndexValue(summary));
+    }
+
+    private static String traceIndexValue(Summary summary) {
+        // 空字符串表示上报时未关联轨迹，NULL 留给旧索引的迁移。
+        return summary.traceId() == null ? "" : summary.traceId();
+    }
+
+    // 按上报的标识关联，工具调用引用随摘要原样交给模型。
+    List<Summary> forTrace(String taskId, String traceId) {
+        return jdbc.query("""
+                SELECT s.payload FROM memory_decision_index i JOIN skill_documents s ON s.document_id=i.document_id
+                WHERE ((i.trace_id=? AND (? IS NULL OR i.task_context_id=?)) OR (i.trace_id='' AND i.task_context_id=?))
+                    AND s.category=? AND s.revision=0
+                ORDER BY i.received_at DESC,i.document_id LIMIT 4
+                """, (row, n) -> decode(row.getString(1)), traceId, taskId, taskId, taskId, CATEGORY);
     }
 
     private Summary decode(String value) {
         return store.read(value.getBytes(StandardCharsets.UTF_8), Summary.class);
     }
-    Review review(String taskId, String reportId) {
+    Summary get(String taskId, String reportId) {
         traceIdentifier(taskId);
         traceIdentifier(reportId);
-        Summary summary = store.get(CATEGORY, key(taskId, reportId), 0, Summary.class)
+        return store.get(CATEGORY, key(taskId, reportId), 0, Summary.class)
                 .orElseThrow(MemoryDecisionSummaries::missing);
-        return new Review(summary, traceStatus(summary));
-    }
-
-    private String traceStatus(Summary summary) {
-        if (summary.traceId() == null) return "UNLINKED";
-        var trace = traces.find(summary.traceId());
-        if (trace == null) return "UNLINKED";
-        try {
-            var proof = MemoryTraceProof.read(traces.events(trace.id()));
-            if (proof == null) return "UNLINKED";
-            if (!summary.taskContextId().equals(proof.start().path("taskContextId").textValue())) return "MISMATCH";
-            if ("REVOKED".equals(trace.state())) return "REVOKED";
-            Set<String> toolCalls = proof.tools().stream().map(event -> event.data().path("toolCallId").asText())
-                    .collect(java.util.stream.Collectors.toSet());
-            return summary.decisions().stream().allMatch(item -> item.toolCallId() == null || toolCalls.contains(item.toolCallId()))
-                    ? "HOST_TRACE_LINKED" : "MISMATCH";
-        } catch (IllegalArgumentException invalid) {
-            return "MISMATCH";
-        }
     }
 
     private static Summary read(JsonNode data) {
@@ -143,7 +149,6 @@ public final class MemoryDecisionSummaries {
             items.add(new Decision(requireReportText(item.path("action").textValue(), 120),
                     requireReportText(item.path("basis").textValue(), 160), optionalId(item, "toolCallId")));
         }
-        require(trace != null || items.stream().noneMatch(item -> item.toolCallId() != null), "工具调用引用需要关联轨迹");
         return new Summary(1, taskId, report, trace, List.copyOf(items), requireReportText(data.path("outcome").textValue(), 160));
     }
 

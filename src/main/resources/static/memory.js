@@ -2,7 +2,7 @@
 'use strict';
 
 const memoryLabels = {
-  PENDING: '待处理', WAITING: '等待证据', INCOMPLETE: '证据不完整', SAMPLED: '已入样', REPLAY: '回放',
+  PENDING: '待处理', WAITING: '等待任务结束事件', INCOMPLETE: '证据不完整', SAMPLED: '已入样', REPLAY: '回放',
   REJECTED: '已拒绝', REVOKED: '已撤回', RETRY: '待重试',
   HOST_TRACE_LINKED: '已关联宿主轨迹', MISMATCH: '轨迹引用不匹配', UNLINKED: '未关联宿主轨迹',
   HOST: '宿主', SCRIPT: '脚本', REQUIRED: '硬性要求', PREFERENCE: '偏好',
@@ -14,6 +14,7 @@ const memoryLabels = {
 const memoryTracePath = '/memory-admin/traces';
 const memoryTaskPath = '/memory-admin/task-contexts';
 const memoryCode = (value) => value ? element('span', value, 'code') : '—';
+memoryLabels.ORGANIZED = '已归纳';
 const memoryLabel = (value) => memoryLabels[value] || value || '—';
 
 async function memoryPage() {
@@ -127,13 +128,13 @@ async function openMemoryTask(id) {
 async function openMemoryDecision(path, report, back) {
   const result = await api(path + '/decision-summaries/' + encodeURIComponent(report));
   const body = element('div', null, 'memory-details');
-  body.append(button('返回任务', back), element('p', result.summary.outcome, 'memory-summary'), memoryFacts([
-    ['报告 ID', result.summary.reportId], ['轨迹 ID', result.summary.traceId], ['关联状态', memoryLabel(result.traceStatus)]
+  body.append(button('返回任务', back), element('p', result.outcome, 'memory-summary'), memoryFacts([
+    ['报告 ID', result.reportId], ['轨迹 ID', result.traceId]
   ]));
-  if (result.summary.traceId && ['HOST_TRACE_LINKED', 'REVOKED'].includes(result.traceStatus)) {
-    body.append(button('查看关联轨迹', () => openMemoryTrace(result.summary.traceId, () => openMemoryDecision(path, report, back))));
+  if (result.traceId) {
+    body.append(button('查看关联轨迹', () => openMemoryTrace(result.traceId, () => openMemoryDecision(path, report, back))));
   }
-  body.append(table(['实际动作', '可观察依据', '工具调用 ID'], result.summary.decisions.map(item => [
+  body.append(table(['实际动作', '可观察依据', '工具调用 ID'], result.decisions.map(item => [
     item.action, item.basis, memoryCode(item.toolCallId)
   ]), '暂无决策条目', ''));
   show('决策摘要', body);

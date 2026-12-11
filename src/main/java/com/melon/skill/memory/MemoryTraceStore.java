@@ -22,17 +22,18 @@ import static com.melon.skill.support.Checks.require;
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
 public final class MemoryTraceStore {
+    // 同一轨迹的总配额同时容纳宿主事件和脚本回执。
+    private static final int MAX_EVENTS = 2 * MemoryTrace.MAX_SEQUENCE;
+
     record Entry(String role, MemoryTrace event) {}
     record Trace(String id, String root, String intent, int revision, String state, Instant updated) {}
 
     private final JdbcTemplate jdbc;
     private final SkillStore store;
-    private final MemoryTaskInbox tasks;
 
-    MemoryTraceStore(JdbcTemplate jdbc, SkillStore store, MemoryTaskInbox tasks) {
+    MemoryTraceStore(JdbcTemplate jdbc, SkillStore store) {
         this.jdbc = jdbc;
         this.store = store;
-        this.tasks = tasks;
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS memory_trace_inbox (
                     trace_id VARCHAR(120) PRIMARY KEY, root_id VARCHAR(120) NOT NULL, intent VARCHAR(120) NOT NULL,
@@ -53,7 +54,7 @@ public final class MemoryTraceStore {
     }
 
     public void accept(MemoryTrace event, MemoryAccess.Role role) {
-        event.validate(role);
+        event.validate();
         String actor = role + ":" + event.producerId();
         store.transaction(() -> {
             List<String> previous = jdbc.queryForList("SELECT payload FROM memory_trace_event WHERE actor=? AND event_id=?",
@@ -73,18 +74,12 @@ public final class MemoryTraceStore {
             if (Boolean.TRUE.equals(jdbc.queryForObject(
                     "SELECT COUNT(*) > 0 FROM memory_trace_event WHERE trace_id=? AND actor=? AND seq=?",
                     Boolean.class, event.traceId(), actor, event.sequence()))) throw conflict();
-            if (event.type() == MemoryTrace.Type.TASK_STARTED && event.data().has("taskContextId")) {
-                tasks.bind(event.data().path("taskContextId").textValue(), event.rootRequestId(), event.intent());
-            }
             Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM memory_trace_event WHERE trace_id=?", Integer.class, event.traceId());
-            require(count != null && count < 1024, "任务轨迹事件超出上限");
+            require(count != null && count < MAX_EVENTS, "任务轨迹事件超出上限");
             jdbc.update("INSERT INTO memory_trace_event (actor,event_id,trace_id,seq,role,payload) VALUES (?,?,?,?,?,?)",
                     actor, event.eventId(), event.traceId(), event.sequence(), role.name(),
                     new String(store.bytes(event), StandardCharsets.UTF_8));
-            // 脚本的本地超时等观测只供审计，平台运行回执决定样本有效性。
-            if (event.type() != MemoryTrace.Type.SKILL_OBSERVATION) jdbc.update("""
-                    UPDATE memory_trace_inbox SET revision=revision+1, state='PENDING', updated_at=CURRENT_TIMESTAMP WHERE trace_id=?
-                    """, event.traceId());
+            changed(event.traceId());
             return null;
         });
     }
@@ -98,17 +93,6 @@ public final class MemoryTraceStore {
             }
             return null;
         });
-    }
-
-    boolean revoke(String id) {
-        return store.transaction(() -> jdbc.update("""
-                UPDATE memory_trace_inbox SET revision=revision+1, state='REVOKED', updated_at=CURRENT_TIMESTAMP
-                WHERE trace_id=? AND state <> 'REVOKED'
-                """, id) == 1);
-    }
-
-    List<java.util.Map<String, Object>> counts() {
-        return jdbc.queryForList("SELECT state, COUNT(*) AS count FROM memory_trace_inbox GROUP BY state ORDER BY state");
     }
 
     Trace find(String id) {
@@ -125,23 +109,32 @@ public final class MemoryTraceStore {
     }
 
     List<Trace> forTask(String taskId) {
-        return tasks.root(taskId).map(rootId -> jdbc.query("""
+        return jdbc.query("""
                 SELECT t.trace_id,t.root_id,t.intent,t.revision,t.state,t.updated_at,e.payload FROM memory_trace_inbox t
-                JOIN memory_trace_event e ON e.trace_id=t.trace_id AND e.role='HOST' AND e.seq=1
-                WHERE t.root_id=? ORDER BY t.updated_at DESC,t.trace_id
+                JOIN memory_trace_event e ON e.trace_id=t.trace_id AND e.role='HOST'
+                WHERE e.payload LIKE ?
+                ORDER BY t.updated_at DESC,t.trace_id
                 """, (row, index) -> {
-            var start = decode(row.getString(7));
-            return start.type() == MemoryTrace.Type.TASK_STARTED && taskId.equals(start.data().path("taskContextId").textValue())
+            var event = decode(row.getString(7));
+            return event.type() == MemoryTrace.Type.TASK_STARTED && taskId.equals(event.data().path("taskContextId").textValue())
                     ? trace(row) : null;
-        }, rootId).stream().filter(java.util.Objects::nonNull).distinct().toList()).orElseGet(List::of);
+        }, "%" + taskId + "%").stream().filter(java.util.Objects::nonNull).distinct().toList();
     }
 
     List<Trace> pending(Instant cutoff, int limit) {
         return jdbc.query("""
                 SELECT trace_id,root_id,intent,revision,state,updated_at FROM memory_trace_inbox
-                WHERE state IN ('PENDING','WAITING','RETRY') AND updated_at<=?
-                ORDER BY CASE WHEN state='WAITING' THEN 1 ELSE 0 END, updated_at, trace_id LIMIT ?
+                WHERE state IN ('PENDING','RETRY') AND updated_at<=?
+                ORDER BY updated_at, trace_id LIMIT ?
                 """, (row, index) -> trace(row), java.sql.Timestamp.from(cutoff), limit);
+    }
+
+    // 后续事件或决策摘要抵达时重新排队，让新内容能进入下一版 Skill。
+    void changed(String traceId) {
+        jdbc.update("""
+                UPDATE memory_trace_inbox SET revision=revision+1, state='PENDING', updated_at=CURRENT_TIMESTAMP
+                WHERE trace_id=? AND state<>'REVOKED'
+                """, traceId);
     }
 
     boolean state(Trace trace, String state) {

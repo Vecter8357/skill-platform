@@ -2,7 +2,6 @@ package com.melon.skill.memory;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -17,9 +16,7 @@ import static com.melon.skill.support.Checks.traceIdentifier;
 public record MemoryTaskContext(int schemaVersion, String reportId, String intent, Task task, List<Constraint> constraints) {
     record Task(String summary, String inputRef) {}
     record Constraint(String id, Level level, Code code) {}
-    record Check(String constraintId, Outcome outcome, String evidenceRef) {}
     enum Level { REQUIRED, PREFERENCE }
-    enum Outcome { PASSED, FAILED, UNKNOWN }
     public enum Code { USE_PASTED_TEXT_ONLY, PRESERVE_LINE_BREAKS, COLLAPSE_LINE_BREAKS, RETURN_RESULT_ONLY,
         ATTACHMENT_ONLY, KNOWLEDGE_BASE_REQUIRED }
 
@@ -36,14 +33,12 @@ public record MemoryTaskContext(int schemaVersion, String reportId, String inten
         String ref = task.path("inputRef").textValue();
         if (task.has("inputRef")) traceIdentifier(ref);
         String summary = requireReportText(task.path("summary").textValue(), 240);
-        return new MemoryTaskContext(1, report, intent, new Task(summary, ref), readConstraints(data.path("constraints")));
+        return new MemoryTaskContext(1, report, intent, new Task(summary, ref), data.has("constraints") ? readConstraints(data.path("constraints")) : List.of());
     }
 
     static String requireReportText(String text, int limit) {
         require(text != null && !text.isBlank() && text.length() <= limit, "需要简短的非空文本");
-        String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC);
-        require(!normalized.isBlank() && normalized.length() <= limit, "需要简短的非空文本");
-        return normalized.strip();
+        return text;
     }
 
     static List<Constraint> readConstraints(JsonNode constraints) {
@@ -60,8 +55,6 @@ public record MemoryTaskContext(int schemaVersion, String reportId, String inten
             require(ids.add(id) && codes.add(code), "任务约束标识或编码重复");
             items.add(new Constraint(id, level, code));
         }
-        require(!MemoryTaskEvidence.conflict(codes, codes),
-                "任务的换行要求相互冲突");
         return List.copyOf(items);
     }
 
@@ -70,20 +63,4 @@ public record MemoryTaskContext(int schemaVersion, String reportId, String inten
         data.fieldNames().forEachRemaining(name -> require(allowed.contains(name), "任务字段不在允许清单内"));
     }
 
-    static List<Check> readChecks(JsonNode checks) {
-        require(checks.isArray() && checks.size() <= 12, "无效的任务约束检查列表");
-        var ids = new HashSet<String>();
-        var result = new ArrayList<Check>();
-        for (JsonNode item : checks) {
-            fields(item, Set.of("constraintId", "outcome", "evidenceRef"));
-            String id = item.path("constraintId").textValue();
-            traceIdentifier(id);
-            require(ids.add(id), "重复的任务约束检查");
-            Outcome outcome = Outcome.valueOf(item.path("outcome").asText(""));
-            String evidence = item.path("evidenceRef").textValue();
-            if (item.has("evidenceRef") || outcome != Outcome.UNKNOWN) traceIdentifier(evidence);
-            result.add(new Check(id, outcome, evidence));
-        }
-        return List.copyOf(result);
-    }
 }
