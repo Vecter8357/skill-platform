@@ -17,14 +17,16 @@ spring:
 skill-platform:
   mcp:
     server-enabled: ${SKILL_MCP_SERVER_ENABLED:true}
+    origins: ${SKILL_MCP_ORIGINS:}
   memory:
     enabled: ${SKILL_MEMORY_ENABLED:true}
-    admin-token: ${SKILL_MEMORY_ADMIN_TOKEN:vecter0001}
+    admin-token: ${SKILL_MEMORY_ADMIN_TOKEN:vecter-001}
+    agent-tokens: ${SKILL_AGENT_TOKENS:vecter-002}
     batch-size: ${SKILL_MEMORY_BATCH_SIZE:12}
     settle-delay: ${SKILL_MEMORY_SETTLE_DELAY:600s}
     schedule-ms: ${SKILL_MEMORY_BATCH_INTERVAL_MS:86400000}
     model:
-      api-key: ${LINSHICHE_API_KEY:magpie}
+      api-key: ${ZHIPU_API_KEY:${LINSHICHE_API_KEY:}}
       model-name: ${ZHIPU_MODEL_NAME:codex/gpt-6.2-sol}
       temperature: 0.0
       base-url: ${ZHIPU_BASE_URL:http://127.0.0.1:3425/v1}

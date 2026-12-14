@@ -30,8 +30,10 @@ public final class MemoryTraceStore {
 
     private final JdbcTemplate jdbc;
     private final SkillStore store;
+    private final MemoryTaskInbox tasks;
 
-    MemoryTraceStore(JdbcTemplate jdbc, SkillStore store) {
+    MemoryTraceStore(JdbcTemplate jdbc, SkillStore store, MemoryTaskInbox tasks) {
+        this.tasks = tasks;
         this.jdbc = jdbc;
         this.store = store;
         jdbc.execute("""
@@ -49,14 +51,33 @@ public final class MemoryTraceStore {
                     PRIMARY KEY (actor, event_id), UNIQUE(trace_id, actor, seq)
                 )
                 """);
+        jdbc.execute("ALTER TABLE memory_trace_inbox ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64)");
+        jdbc.execute("ALTER TABLE memory_trace_inbox ADD COLUMN IF NOT EXISTS channel VARCHAR(16)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS memory_inbox_state_idx ON memory_trace_inbox(state, updated_at)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS memory_inbox_root_idx ON memory_trace_inbox(root_id, updated_at)");
     }
 
-    public void accept(MemoryTrace event, MemoryAccess.Role role) {
+    public void accept(MemoryTrace event, String authorization, String channel) {
+        accept(event, authorization, channel, false);
+    }
+
+    void accept(MemoryTrace event, String authorization, String channel, boolean managed) {
+        require(event != null && event.type() != null, "缺少轨迹事件");
+        var role = MemoryAccess.roleFor(event.type());
+        String owner = MemoryAccess.owner(authorization);
         event.validate();
         String actor = role + ":" + event.producerId();
         store.transaction(() -> {
+            requireOwner(event.traceId(), owner);
+            if (!managed && (event.producerId().equals("platform-turn") ||
+                    (event.type() != MemoryTrace.Type.TOOL_RESULT && store.get(AgentTurnService.TURNS,
+                            event.traceId(),0,AgentTurnService.Turn.class).isPresent()))) {
+                throw conflict();
+            }
+            if (event.type() == MemoryTrace.Type.TASK_STARTED && event.data().has("taskContextId")) {
+                var task = tasks.find(event.data().path("taskContextId").asText());
+                if (task.isEmpty() || !task.get().owner().equals(owner)) throw conflict();
+            }
             List<String> previous = jdbc.queryForList("SELECT payload FROM memory_trace_event WHERE actor=? AND event_id=?",
                     String.class, actor, event.eventId());
             if (!previous.isEmpty()) {
@@ -65,8 +86,8 @@ public final class MemoryTraceStore {
             }
             Trace trace = find(event.traceId());
             if (trace == null) {
-                jdbc.update("INSERT INTO memory_trace_inbox (trace_id, root_id, intent, revision, state) VALUES (?,?,?,0,'PENDING')",
-                        event.traceId(), event.rootRequestId(), event.intent());
+                jdbc.update("INSERT INTO memory_trace_inbox (trace_id, root_id, intent, revision, state,owner_id,channel) VALUES (?,?,?,0,'PENDING',?,?)",
+                        event.traceId(), event.rootRequestId(), event.intent(), owner, channel);
             } else if (!trace.root().equals(event.rootRequestId()) || !trace.intent().equals(event.intent())) {
                 throw conflict();
             }
@@ -84,12 +105,30 @@ public final class MemoryTraceStore {
         });
     }
 
-    public void acceptAll(List<MemoryTrace> events) {
+    void requireOwner(String id, String owner) {
+        var rows = jdbc.queryForList("SELECT COALESCE(owner_id,'public') FROM memory_trace_inbox WHERE trace_id=?", String.class, id);
+        if (!rows.isEmpty() && !owner.equals(rows.getFirst())) throw conflict();
+    }
+
+    String owner(String id) {
+        return jdbc.queryForObject("SELECT owner_id FROM memory_trace_inbox WHERE trace_id=?", String.class,id);
+    }
+
+    String channel(String id) {
+        return jdbc.queryForObject("SELECT COALESCE(channel,'LEGACY') FROM memory_trace_inbox WHERE trace_id=?", String.class, id);
+    }
+
+    void requeue(Trace trace) {
+        jdbc.update("UPDATE memory_trace_inbox SET state='PENDING',updated_at=CURRENT_TIMESTAMP WHERE trace_id=? AND revision=? AND state<>'REVOKED'",
+                trace.id(), trace.revision());
+    }
+
+    public void acceptAll(List<MemoryTrace> events, String authorization, String channel) {
         require(events != null && !events.isEmpty() && events.size() <= 128, "轨迹批次超出范围");
         store.transaction(() -> {
             for (MemoryTrace event : events) {
                 require(event != null, "缺少轨迹事件");
-                accept(event, MemoryAccess.roleFor(event.type()));
+                accept(event, authorization, channel);
             }
             return null;
         });

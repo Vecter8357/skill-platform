@@ -17,7 +17,7 @@ import java.util.List;
 public final class MemoryController {
     public record Match(String intent, String query, String taskContextId) {}
     record Batch(List<String> legacyCandidates, List<String> traceIds, String reprocessId) {}
-    record Confirmation(boolean confirmed) {}
+    record Confirmation(boolean confirmed, String reviewKey, String reviewer, List<AgentSkills.RuleApproval> rules) {}
 
     private final MemoryAccess access;
     private final AgentSkills skills;
@@ -82,7 +82,7 @@ public final class MemoryController {
         if (confirmation == null || !confirmation.confirmed()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "需要管理员明确确认发布");
         }
-        return skills.publish(id, version);
+        return skills.publish(id, version, confirmation);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

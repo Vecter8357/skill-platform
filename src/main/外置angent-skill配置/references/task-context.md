@@ -1,6 +1,6 @@
 # 任务上下文上报
 
-按[逐轮协议](../SKILL.md)在每条新用户消息开始时运行 `python -X utf8 run_skill.py report-task`。客户端从标准输入或 `--input-file` 指定的文件读取一个 JSON 对象，提交到 `POST /v1/events/task-context`。以下是一轮文档问答的示例，实际使用时为每轮生成新的标识。
+本页用于旧版完整轨迹。使用[两步简报](../SKILL.md)时只需参考下方约束和决策格式，无需重复上报。使用旧协议时在任务开始运行 `python -X utf8 run_skill.py report-task`。客户端从标准输入或 `--input-file` 指定的文件读取一个 JSON 对象，提交到 `POST /v1/events/task-context`。以下是一轮文档问答的示例，实际使用时为每轮生成新的标识。
 
 ```json
 {

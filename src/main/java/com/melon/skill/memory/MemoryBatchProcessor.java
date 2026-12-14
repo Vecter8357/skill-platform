@@ -2,6 +2,8 @@ package com.melon.skill.memory;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.melon.skill.config.MemorySettings;
+import com.melon.skill.config.MemoryModelSettings;
+import java.util.Set;
 import com.melon.skill.storage.SkillStore;
 import com.melon.skill.support.Digests;
 import org.slf4j.Logger;
@@ -36,26 +38,28 @@ final class MemoryBatchProcessor {
     record Omission(String traceId, List<String> legacyCandidates, String reason) {}
     record BatchResult(String id, int sourceCount, List<AgentSkills.Version> drafts,
                        Map<String, List<AgentSkills.Ref>> legacy, List<Omission> unassigned) {}
-    private record Material(MemoryTraceStore.Trace trace, List<String> legacyCandidates, Map<String, Object> input) {}
+    private record Material(MemoryTraceStore.Trace trace, List<String> legacyCandidates, EvidenceAssembler.Sample sample) {}
+    record Assignment(String traceId, String type, String snapshot, List<String> legacyCandidates) {}
+    private record Plan(SkillSpec spec, AgentSkills.View base, List<Material> material) {}
 
     private final MemorySettings settings;
     private final SkillStore store;
     private final JdbcTemplate jdbc;
     private final MemoryTraceStore traces;
-    private final MemoryTaskInbox tasks;
-    private final MemoryDecisionSummaries decisions;
+    private final EvidenceAssembler assembler;
+    private final MemoryModelSettings settingsModel;
     private final MemoryModel model;
     private final AgentSkills skills;
     private final AtomicBoolean running = new AtomicBoolean();
 
     MemoryBatchProcessor(MemorySettings settings, SkillStore store, JdbcTemplate jdbc, MemoryTraceStore traces,
-                         MemoryTaskInbox tasks, MemoryDecisionSummaries decisions, MemoryModel model, AgentSkills skills) {
+                         EvidenceAssembler assembler, MemoryModelSettings settingsModel, MemoryModel model, AgentSkills skills) {
         this.settings = settings;
         this.store = store;
         this.jdbc = jdbc;
         this.traces = traces;
-        this.tasks = tasks;
-        this.decisions = decisions;
+        this.assembler = assembler;
+        this.settingsModel = settingsModel;
         this.model = model;
         this.skills = skills;
     }
@@ -102,103 +106,139 @@ final class MemoryBatchProcessor {
         }
         var collected = store.transaction(() -> collect(selected, historical));
         if (collected.isEmpty()) return new BatchResult(null, 0, List.of(), Map.of(), List.of());
-        var input = IntStream.range(0, collected.size()).mapToObj(i -> {
-            var data = new LinkedHashMap<>(collected.get(i).input());
-            data.put("index", i + 1);
-            return Map.copyOf(data);
-        }).toList();
-        // 有重处理编号时允许同一批材料重新归纳，重试相同编号沿用已有结果。
-        String batchPolicy = traceIds.isEmpty() ? "agent-skill-v1" : "agent-skill-reprocess:" + (reprocessId == null ? "" : reprocessId);
-        String key = Digests.sha256(store.bytes(List.of(batchPolicy, legacyCandidates,
-                collected.stream().map(item -> List.of(item.trace().id(), item.trace().revision())).toList())));
-        var previous = store.get(BATCHES, key, 0, BatchResult.class);
+        String key = digest(List.of("phase-1",MemoryModel.PROMPT,settingsModel.modelName(),legacyCandidates,traceIds,
+                reprocessId==null ? "" : reprocessId,collected.stream().map(m -> m.sample().key()).toList()));
+        var previous = store.get(BATCHES,key,0,BatchResult.class);
         if (previous.isPresent()) return previous.get();
-        var organized = model.organize(input, skills.latestDrafts());
+
+        var eligible = new ArrayList<Material>();
+        var omissions = new ArrayList<Omission>();
+        for (var item : collected) {
+            String reason = item.sample().omission();
+            if (reason == null) eligible.add(item);
+            else omissions.add(new Omission(item.trace().id(),item.legacyCandidates(),reason));
+        }
+        var plans = new ArrayList<Plan>();
+        var assignments = new LinkedHashMap<String,String>();
+        if (!eligible.isEmpty()) {
+            var grouping = store.get("skill-classification",key,0,MemoryModel.Classification.class).orElseGet(() -> {
+                var inputs = IntStream.range(0,eligible.size()).mapToObj(i -> eligible.get(i).sample().projection(i+1,false)).toList();
+                var result = model.classify(inputs,skills.directory());
+                store.save("skill-classification",key,0,result);
+                return result;
+            });
+            for (var unassigned : grouping.unassigned()) {
+                var item = eligible.get(unassigned.source()-1);
+                omissions.add(new Omission(item.trace().id(),item.legacyCandidates(),ReportText.clean(unassigned.reason())));
+            }
+            var history = store.list("skill-group",Assignment.class);
+            for (var group : grouping.groups()) {
+                var members = group.sources().stream().map(i -> eligible.get(i-1)).toList();
+                members.forEach(m -> assignments.put(m.trace().id(),group.taskType()));
+                var plan = prepare(group.taskType(),members,history,selected.keySet(),key);
+                if (plan==null) {
+                    members.forEach(m -> omissions.add(new Omission(m.trace().id(),m.legacyCandidates(),"BOUNDARY_ONLY")));
+                } else plans.add(plan);
+            }
+        }
+
         return store.transaction(() -> {
-            var repeated = store.get(BATCHES, key, 0, BatchResult.class);
+            var repeated = store.get(BATCHES,key,0,BatchResult.class);
             if (repeated.isPresent()) return repeated.get();
-            // 归纳期间收件可以继续。若原材料更新，重试批次以避免将旧结果写成最新版本。
-            for (Material item : collected) {
-                if (!traces.state(item.trace(), "ORGANIZED")) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, "归纳期间收到新上报，请重试");
-                }
+            for (var item : collected) {
+                checkFresh(item);
+                if (!traces.state(item.trace(),"ORGANIZED"))
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,"轨迹已更新");
+                String type = assignments.get(item.trace().id());
+                store.save("skill-group",item.trace().id(),0,new Assignment(item.trace().id(),type,item.sample().key(),item.legacyCandidates()));
             }
             var drafts = new ArrayList<AgentSkills.Version>();
-            var legacy = new LinkedHashMap<String, List<AgentSkills.Ref>>();
-            legacyCandidates.forEach(id -> legacy.put(id, new ArrayList<>()));
-            for (var proposal : organized.skills()) {
-                var source = proposal.sources().stream().map(i -> collected.get(i - 1)).map(item ->
-                        new AgentSkills.Source(item.trace().id(), item.trace().revision(), item.legacyCandidates())).toList();
-                var draft = skills.draft(proposal, source);
-                drafts.add(draft);
-                var ref = new AgentSkills.Ref(draft.skill().id(), draft.skill().version());
-                source.stream().flatMap(item -> item.legacyCandidates().stream()).distinct()
+            var legacy = new LinkedHashMap<String,List<AgentSkills.Ref>>();
+            legacyCandidates.forEach(id -> legacy.put(id,new ArrayList<>()));
+            for (var plan : plans) {
+                plan.material().forEach(this::checkFresh);
+                var source = plan.material().stream().map(m -> new AgentSkills.Source(m.trace().id(),m.trace().revision(),m.legacyCandidates())).toList();
+                var result = skills.draft(plan.spec(),source,plan.material().stream().map(Material::sample).toList(),plan.base(),settingsModel.modelName());
+                if (result.created()) drafts.add(result.version());
+                var ref = new AgentSkills.Ref(result.version().skill().id(),result.version().skill().version());
+                source.stream().flatMap(item -> item.legacyCandidates().stream()).distinct().filter(legacy::containsKey)
                         .forEach(id -> legacy.get(id).add(ref));
             }
-            var omissions = organized.unassigned().stream().map(item -> {
-                var source = collected.get(item.source() - 1);
-                return new Omission(source.trace().id(), source.legacyCandidates(), item.reason());
-            }).toList();
-            var result = new BatchResult(key, collected.size(), List.copyOf(drafts), legacy, omissions);
-            store.save(BATCHES, key, 0, result);
+            var result = new BatchResult(key,collected.size(),List.copyOf(drafts),legacy,List.copyOf(omissions));
+            store.save(BATCHES,key,0,result);
             return result;
         });
     }
 
-    private List<Material> collect(Map<String, List<String>> selected, boolean historical) {
+    private void checkFresh(Material item) {
+        if (!assembler.get(item.trace().id()).key().equals(item.sample().key()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"归纳期间收到新材料，请重试");
+    }
+
+    private String digest(Object input) { return Digests.sha256(store.bytes(input)); }
+
+    private Plan prepare(String type, List<Material> members, List<Assignment> history, Set<String> selected, String batch) {
+        var result = new ArrayList<>(members);
+        var base = skills.baseline(type);
+        int budget = 380_000 - (base==null ? 0 : store.bytes(base.content()).length);
+        for (var m : members) budget -= bytes(m);
+        require(budget>=0,"本组材料超限，请缩小批次");
+        // 不读取待审草稿的内容。按最近归类结果补充同组已收件的证据。
+        for (var assignment : history) {
+            if (!type.equals(assignment.type()) || selected.contains(assignment.traceId())) continue;
+            var trace = traces.find(assignment.traceId());
+            if (trace==null || !"ORGANIZED".equals(trace.state())) continue;
+            var sample = assembler.snapshot(trace);
+            if (!sample.key().equals(assignment.snapshot()) || sample.omission()!=null) continue;
+            var item = new Material(trace,assignment.legacyCandidates(),sample);
+            int size = bytes(item);
+            if (size<=budget) {
+                result.add(item);
+                budget-=size;
+            }
+        }
+        if (result.stream().noneMatch(m -> m.sample().positive() && !m.sample().decisions().isEmpty())) return null;
+        String cache = digest(List.of(batch,type,base==null ? 0 : base.version(),result.stream().map(m -> m.sample().key()).toList()));
+        var spec = store.get("skill-extraction",cache,0,SkillSpec.class).orElseGet(() -> {
+            var roots = new LinkedHashMap<String,Integer>();
+            var input = IntStream.range(0,result.size()).mapToObj(i -> {
+                var sample = result.get(i).sample();
+                var data = sample.projection(i+1,true);
+                if (sample.rootKey()!=null) data.put("rootGroup",roots.computeIfAbsent(sample.rootKey(),r -> roots.size()+1));
+                return data;
+            }).toList();
+            var generated = model.extract(type,input,base==null ? "" : base.content());
+            require(generated!=null,"未返回 Skill 规则");
+            var samples = result.stream().map(Material::sample).toList();
+            generated = generated.resolveCalls(samples);
+            generated.validate(type,samples);
+            skills.render(generated,samples);
+            store.save("skill-extraction",cache,0,generated);
+            return generated;
+        });
+        return new Plan(spec,base,result);
+    }
+
+    private int bytes(Material m) {
+        return store.bytes(m.sample().projection(9999,true)).length+24;
+    }
+
+    private List<Material> collect(Map<String,List<String>> selected, boolean historical) {
         var result = new ArrayList<Material>();
         for (var entry : selected.entrySet()) {
             var trace = traces.find(entry.getKey());
-            if (trace == null || "REVOKED".equals(trace.state())) {
-                if (historical) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "来源轨迹不可用 " + entry.getKey());
+            if (trace==null || "REVOKED".equals(trace.state())) {
+                if (historical) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"来源轨迹不可用 "+entry.getKey());
                 continue;
             }
-            var events = traces.events(trace.id()).stream().map(MemoryTraceStore.Entry::event).toList();
-            if (!historical && events.stream().noneMatch(event -> event.type() == MemoryTrace.Type.TASK_COMPLETED)) {
-                traces.state(trace, "WAITING");
+            var sample = assembler.snapshot(trace);
+            if (!historical && "UNKNOWN".equals(sample.status())) {
+                traces.state(trace,"WAITING");
                 continue;
             }
-            var input = new LinkedHashMap<String, Object>();
-            input.put("reportedIntent", trace.intent());
-            String taskId = events.stream().filter(event -> event.type() == MemoryTrace.Type.TASK_STARTED)
-                    .map(event -> event.data().path("taskContextId").textValue())
-                    .filter(java.util.Objects::nonNull).findFirst().orElse(null);
-            var reports = decisions.forTrace(taskId, trace.id());
-            if (taskId == null && !reports.isEmpty()) taskId = reports.getFirst().taskContextId();
-            if (taskId != null) {
-                tasks.find(taskId).ifPresent(task -> {
-                    input.put("task", task.context().task());
-                    input.put("constraints", task.context().constraints());
-                });
-                input.put("reports", reports.stream()
-                        .map(report -> Map.of("decisions", report.decisions(), "outcome", report.outcome())).toList());
-            }
-            input.put("events", modelEvents(events));
-            result.add(new Material(trace, entry.getValue(), input));
+            result.add(new Material(trace,entry.getValue(),sample));
         }
         return result;
-    }
-
-    private Object modelEvents(List<MemoryTrace> events) {
-        var observations = events.stream().map(event -> Map.of("type", event.type(), "sequence", event.sequence(),
-                "data", event.data())).toList();
-        if (store.bytes(observations).length <= 10_000) return observations;
-        // 长轨迹以执行概况入模，完整事件保存在收件库，模型仍使用任务描述及逐条决策依据。
-        var eventCounts = new LinkedHashMap<String, Integer>();
-        var toolCounts = new LinkedHashMap<String, Integer>();
-        events.forEach(event -> {
-            eventCounts.merge(event.type().name(), 1, Integer::sum);
-            if (event.type() == MemoryTrace.Type.TOOL_RESULT) {
-                var tool = event.data().path("capabilityId").asText("unspecified");
-                if (tool.length() <= 120 && (toolCounts.size() < 32 || toolCounts.containsKey(tool))) {
-                    toolCounts.merge(tool, 1, Integer::sum);
-                }
-            }
-        });
-        return Map.of("eventCounts", eventCounts, "toolCounts", toolCounts,
-                "status", events.stream().filter(event -> event.type() == MemoryTrace.Type.TASK_COMPLETED)
-                        .map(event -> event.data().path("status").asText()).filter(value -> value.length() <= 120)
-                        .findFirst().orElse(""));
     }
 
     private Map<String, List<String>> legacySources(List<String> candidateIds) {

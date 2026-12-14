@@ -1,5 +1,7 @@
 # Skill Platform 任务经验记忆实施方案
 
+> 本文保留早期 OpenManus 集成设计，部分模块和接口已变更。当前流程与改进建议见[从任务轨迹到可复用 Skill](skill-reuse.md)，可用接口见[接口与运维](skill-memory-operations.md)。
+
 ## 1. 目标与交付
 
 OpenManus 记录每轮实际提交给模型的输入、模型输出和工具执行结果。Skill Platform 从经过验证的成功任务中自动总结经验，并保存为有版本的 Skill Memory。新任务在模型规划前检索相关经验，用于选择工具、安排步骤和验证结果。

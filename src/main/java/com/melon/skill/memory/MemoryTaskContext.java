@@ -37,7 +37,7 @@ public record MemoryTaskContext(int schemaVersion, String reportId, String inten
     }
 
     static String requireReportText(String text, int limit) {
-        require(text != null && !text.isBlank() && text.length() <= limit, "需要简短的非空文本");
+        require(text != null && !text.isBlank() && text.codePointCount(0, text.length()) <= limit, "需要简短的非空文本");
         return text;
     }
 

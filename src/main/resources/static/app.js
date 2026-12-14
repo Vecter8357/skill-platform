@@ -3,9 +3,10 @@
 
 const pages = {
   skills: ['Skill 版本', '查看归纳结果并确认发布。'],
+  overview: ['数据概览', '按轨迹统计收件和验收情况，按业务根标识估算独立任务数。'],
   memory: ['采集记录', '查看任务描述、宿主轨迹和决策依据。']
 };
-const statuses = {DRAFT: '待发布确认', PUBLISHED: '已发布'};
+const statuses = {DRAFT: '待发布确认', PUBLISHED: '已发布', REJECTED: '已驳回'};
 const select = (selector) => document.querySelector(selector);
 let generation = 0;
 let adminToken = '';
@@ -56,11 +57,6 @@ function textWithSub(text, sub) {
   if (sub) value.append(element('span', sub, 'sub'));
   return value;
 }
-function actionGroup(...actions) {
-  const group = element('div', null, 'actions');
-  group.append(...actions);
-  return group;
-}
 function table(headers, rows, emptyTitle, emptyText) {
   const shell = element('div', null, 'surface');
   if (!rows.length) {
@@ -92,25 +88,12 @@ function skillList(versions) {
     notice('正在按任务类型归纳。');
     const result = await api('/skill-admin/batches', {method: 'POST'});
     await refresh();
-    notice('本批读取 ' + result.sourceCount + ' 条轨迹，生成 ' + result.drafts.length + ' 份待确认 Skill。');
+    notice('本批读取 ' + result.sourceCount + ' 条轨迹，生成 ' + result.drafts.length + ' 份待确认 Skill，' + result.unassigned.length + ' 条未提炼。');
   }, 'primary'));
-  const rows = versions.map(({skill, status: state, sources}) => {
-    const actions = [button('查看 Skill', () => {
-      const document = element('div');
-      document.append(element('pre', skill.content));
-      if (sources.length) document.append(element('p', '来源轨迹 ' + sources.map(source => source.traceId).join('、'), 'code'));
-      show(skill.title, document);
-    })];
-    if (state === 'DRAFT') actions.push(button('发布', () => {
-      show('确认发布', element('p', '发布 ' + skill.title + ' v' + skill.version + ' 后，其他 Agent 可以读取。'), async () => {
-        const path = '/skill-admin/versions/' + encodeURIComponent(skill.id) + '/' + skill.version + '/publish';
-        await api(path, {method: 'POST', body: {confirmed: true}});
-        await refresh();
-        notice('已发布 ' + skill.title + ' v' + skill.version + '。');
-      }, '确认发布');
-    }));
-    return [textWithSub(skill.title, skill.taskType), 'v' + skill.version, status(state), actionGroup(...actions)];
-  });
+  const rows = versions.map(({skill, status: state}) => [
+    textWithSub(skill.title, skill.taskType), 'v' + skill.version, status(state),
+    button(state === 'DRAFT' ? '审核草稿' : '查看详情', () => openSkillReview(skill))
+  ]);
   container.append(controls, table(['Skill', '版本', '状态', '操作'], rows, '暂无 Skill', '上报材料归纳完成后，草稿会显示在这里。'));
   return container;
 }
@@ -149,7 +132,7 @@ async function refresh() {
   select('#page-title').textContent = pages[page][0];
   select('#page-description').textContent = pages[page][1];
   try {
-    const content = page === 'skills' ? skillList(await api('/skill-admin/versions')) : await memoryPage();
+    const content = page === 'skills' ? skillList(await api('/skill-admin/versions')) : page === 'overview' ? await overviewPage() : await memoryPage();
     if (turn !== generation) return;
     select('#content').replaceChildren(content);
     select('#connection').textContent = '本地服务已连接';

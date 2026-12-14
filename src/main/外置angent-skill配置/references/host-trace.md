@@ -1,5 +1,7 @@
 # 宿主轨迹接入
 
+这是可提供完整轨迹的旧版协议。新任务可直接采用 [两步简报](../SKILL.md)。`report-turn` 可附 `taskProfile`、`observations`、`verification`。每项观察使用 `callId`、`code` 和可选的 `respondsTo` 指向已记录的前序调用。调用 ID 由客户端按实际轮次生成。验收声明使用 `validator`、`evidenceRef` 与 `checks`，每项检查使用 `id` 和 `PASS`、`FAIL` 或 `UNKNOWN` 之一作为 `result`。宿主声明还需管理员独立复核。
+
 每条用户消息对应一条轨迹，记录宿主实际观察到的模型轮次、工具调用和结果。Agent 主动提交与宿主回调共用同一收件协议。由实际负责采集的一方完成本轮投递。
 
 ## Agent 主动上报
@@ -31,7 +33,7 @@
 }
 ```
 
-- **任务关联。** 保留本轮 `report-task` 的完整原报文，作为 `taskReport` 传入，整轮对象中省略 `taskContextId`。这样客户端通过 `POST /v1/events/task-context` 取得同一任务回执，写入 `TASK_STARTED` 并关联决策摘要。仅传 `taskContextId` 的客户端分支会请求 `GET /v1/events/task-context/{id}`，当前服务端的任务详情读取路由位于管理员接口，逐轮流程使用原报文即可完成关联。
+- **任务关联。** 保留本轮 `report-task` 的完整原报文，作为 `taskReport` 传入，整轮对象中省略 `taskContextId`。这样客户端通过 `POST /v1/events/task-context` 取得同一任务回执，写入 `TASK_STARTED` 并关联决策摘要。仅传 `taskContextId` 时使用 `GET /v1/events/task-context/{id}` 读取同一身份的意图。
 - **轮次和工具。** `rounds` 按发生顺序填写。每轮的 `successful` 表示模型请求是否成功，`calls[].successful` 表示对应工具是否执行成功。每条调用填写实际 `name`，客户端按轮次和调用序号生成 `toolCallId`，例如第一轮第一次调用是 `r1-call-1`。已知时可附 `capabilityId`、`capabilityVersion` 或 `invocationId`。只观察到回复时填空 `calls`。完全没有可观察轮次时填 `rounds: []`。
 - **输入摘要。** 已有摘要时填 64 位小写十六进制 `inputDigest`。也可以把结构化 `input` 交给客户端，它对键排序、保留数组顺序、使用紧凑 UTF-8 JSON 计算 SHA-256。同时提供两项时保留传入的 `inputDigest`。`input`、工具 `arguments` 和 `result` 的原始值留在宿主，客户端提取字段类型供上报。
 - **Codex 宿主。** `report-turn --codex-session` 可在 `rounds` 为空时补充当前轮次已落盘的模型响应和工具结果。缺少输入及其摘要时，纯文本会话还可产生本轮文本的摘要。
@@ -41,7 +43,7 @@
 
 1. **收到消息时**，为本轮生成 `reportId` 和 `traceId`，提交任务描述。把原报文、回执和匹配到的 Skill 内容交给本轮 Agent。
 2. **执行过程中**，按模型实际响应收集每轮的工具选择与结果。宿主仅看得到部分信息时，按可见记录填写。
-3. **本轮结束时**，在回复前由回调提交 `report-turn`。客户端先关联任务，再按每批最多 16 条向 `POST /v1/events/experience-completed` 投递事件，最后提交决策摘要。采用宿主逐事件上报的接入方可按下一节用 `host-trace` 和 `report-decision` 完成同一轮收件。
+3. **本轮结束时**，在回复前由回调提交 `report-turn`。客户端先关联任务，再按每批最多 16 条向 `POST /v1/events/experience-completed` 投递事件，有实际决策时再提交决策摘要。采用宿主逐事件上报的接入方可按下一节用 `host-trace` 和 `report-decision` 完成同一轮收件。
 
 ## 任务关联与事件
 
@@ -57,7 +59,7 @@
 | `TOOL_RESULT` | `round`、`toolCallId`、`modelToolName`、`capabilityId`、`successful`、输入与输出的字段类型和引用 |
 | `TASK_COMPLETED` | 本轮 `status`，以及宿主提供的可选结果引用、耗时或检查结果 |
 
-独立上报事件时，将 `report-task` 返回的 `taskContextId` 写入 `TASK_STARTED.data`。本轮结束时发送 `TASK_COMPLETED`，再用 `report-decision` 将结果和决策依据关联到同一任务及轨迹。整轮生成器最多保留 4096 条事件。若下一模型轮次会超出事件预算，或某轮超过 64 个工具调用，客户端会结束轮次采集并写入 `TASK_COMPLETED`。
+独立上报事件时，将 `report-task` 返回的 `taskContextId` 写入 `TASK_STARTED.data`。本轮结束时发送 `TASK_COMPLETED`，再用 `report-decision` 将结果和决策依据关联到同一任务及轨迹。整轮生成器最多保留 4096 条事件。若下一模型轮次会超出事件预算，或某轮超过 64 个工具调用，客户端结束轮次采集并在 `TASK_COMPLETED` 写入 `truncated=true`。引用已截断调用的决策或观察会被拒绝。
 
 ## 本地重试
 

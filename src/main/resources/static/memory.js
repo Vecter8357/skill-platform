@@ -146,6 +146,7 @@ async function openMemoryTrace(id, back) {
   if (generation !== turn) return;
   const body = element('div', null, 'memory-details');
   if (back) body.append(button('返回上一级', back));
+  if (events.length) body.append(button('查看证据与验收', () => openEvidence(id, () => openMemoryTrace(id, back)), 'primary'));
   body.append(memoryFacts([['轨迹 ID', id], ['根任务 ID', events[0]?.event.rootRequestId]]));
   body.append(table(['序号 / 轮次', '事件', '字段'], events.map(({role, event}) => {
     const data = element('details');
@@ -163,7 +164,7 @@ async function openMemoryTrace(id, back) {
 function memoryFacts(facts) {
   const list = element('dl', null, 'memory-facts');
   for (const [label, value] of facts) {
-    list.append(element('dt', label), element('dd', value || '—'));
+    list.append(element('dt', label), element('dd', value ?? '—'));
   }
   return list;
 }

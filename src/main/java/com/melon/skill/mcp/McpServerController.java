@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.melon.skill.access.MemoryAccess;
+import com.melon.skill.memory.AgentTurnService;
 import com.melon.skill.memory.AgentSkills;
 import com.melon.skill.memory.MemoryController;
 import com.melon.skill.memory.MemoryDecisionSummaries;
@@ -32,12 +32,14 @@ public final class McpServerController {
     private static final String PROTOCOL_VERSION = "2025-03-26";
     private final ObjectMapper json;
     private final MemoryController catalog;
+    private final AgentTurnService turns;
     private final MemoryTaskInbox tasks;
     private final MemoryTraceStore traces;
     private final MemoryDecisionSummaries decisions;
 
     McpServerController(ObjectMapper json, MemoryController catalog, MemoryTaskInbox tasks,
-                        MemoryTraceStore traces, MemoryDecisionSummaries decisions) {
+                        MemoryTraceStore traces, MemoryDecisionSummaries decisions, AgentTurnService turns) {
+        this.turns = turns;
         this.json = json;
         this.catalog = catalog;
         this.tasks = tasks;
@@ -51,6 +53,8 @@ public final class McpServerController {
         if (request == null || !request.isObject()) {
             return ResponseEntity.ok(error(null, -32600, "Invalid JSON-RPC request"));
         }
+        if (request.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>524288)
+            return ResponseEntity.status(413).build();
         JsonNode id = request.get("id");
         String method = request.path("method").asText("");
         JsonNode params = request.path("params");
@@ -82,6 +86,8 @@ public final class McpServerController {
     private ObjectNode initialize() {
         ObjectNode result = JsonNodeFactory.instance.objectNode();
         result.put("protocolVersion", PROTOCOL_VERSION);
+        result.put("instructions","经授权后，开始时用 turn_begin 登记脱敏目标，保存 turnId，读完并核对适用条件。"
+                +"完成、失败或等待审批时用 turn_finish 提交实际结果与可观察依据。回执丢失用 turn_status。");
         result.set("serverInfo", JsonNodeFactory.instance.objectNode()
                 .put("name", "skill-platform").put("version", "0.1.0"));
         ObjectNode caps = JsonNodeFactory.instance.objectNode();
@@ -94,6 +100,42 @@ public final class McpServerController {
 
     private ObjectNode toolsList() {
         ArrayNode tools = JsonNodeFactory.instance.arrayNode();
+        var begin = schema(List.of("summary"), Map.of("summary","string","intent","string","requestKey","string",
+                "rootRequestId","string","agentType","string","agentVersion","string","constraints","array","taskProfile","object"));
+        var finish = schema(List.of("turnId","status","outcome"), Map.of("turnId","string","status","string","outcome","string",
+                "action","string","basis","string","adoption","string","decisions","array","calls","array","verification","object"));
+        var props = (ObjectNode) finish.path("properties");
+        ((ObjectNode) props.get("status")).putArray("enum").add("COMPLETED").add("FAILED").add("CANCELLED").add("AWAITING_APPROVAL");
+        ((ObjectNode) props.get("adoption")).putArray("enum").add("APPLIED").add("SKIPPED").add("PARTIAL").add("UNKNOWN").add("NOT_OFFERED");
+        ((ObjectNode) props.get("calls")).set("items", schema(List.of("toolCallId","capabilityId","successful"),
+                Map.of("toolCallId","string","capabilityId","string","successful","boolean","capabilityVersion","integer",
+                        "observation","string","respondsTo","string")));
+        var checks = schema(List.of("validator","evidenceRef","checks"), Map.of("validator","string","evidenceRef","string","checks","array"));
+        ((ObjectNode) checks.at("/properties/checks")).set("items", schema(List.of("id","result"),Map.of("id","string","result","string")));
+        props.set("verification", checks);
+        ((ObjectNode) begin.at("/properties/summary")).put("maxLength",240);
+        ((ObjectNode) begin.at("/properties/constraints")).put("maxItems",12);
+        ((ObjectNode) begin.at("/properties/constraints/items/properties/level")).putArray("enum").add("REQUIRED").add("PREFERENCE");
+        var codes = ((ObjectNode) begin.at("/properties/constraints/items/properties/code")).putArray("enum");
+        for (var code : MemoryTaskContext.Code.values()) codes.add(code.name());
+        ((ObjectNode) props.get("calls")).put("maxItems",32);
+        ((ObjectNode) props.get("decisions")).put("minItems",1).put("maxItems",6);
+        ((ObjectNode) props.get("outcome")).put("maxLength",160);
+        for (String name : List.of("action","basis")) {
+            int limit = name.equals("action") ? 120 : 160;
+            ((ObjectNode) props.get(name)).put("maxLength",limit);
+            ((ObjectNode) props.at("/decisions/items/properties/"+name)).put("maxLength",limit);
+        }
+        ((ObjectNode) checks.at("/properties/checks")).put("minItems",1).put("maxItems",32);
+        ((ObjectNode) checks.at("/properties/checks/items/properties/result")).putArray("enum").add("PASS").add("FAIL").add("UNKNOWN");
+        ((ObjectNode) begin.path("properties")).set("taskProfile", schema(List.of(),
+                Map.of("operation","string","deliverable","string","sourceKind","string")));
+        tools.add(toolDef("turn_begin","开始任务，传脱敏目标 summary（最多240字），重试沿用 requestKey。保存 turnId，核对返回的 Skill。",begin));
+        tools.add(toolDef("turn_finish","结束任务，传 turnId、状态和结果 outcome（160字内）。已知时成对填写实际 action 和可观察 basis，说明 adoption。",finish));
+        tools.add(toolDef("turn_status","按 turnId 或 requestKey 查收件状态，超时先回查。",
+                schema(List.of(), Map.of("turnId","string","requestKey","string"))));
+        tools.add(toolDef("skill_read","按 turnId 读取绑定版本，未读完时将 nextCursor 传给 cursor。",
+                schema(List.of("turnId"), Map.of("turnId","string","cursor","integer"))));
         tools.add(toolDef("skill_match", "按任务类型或任务描述检索已发布的 Skill",
                 schema(List.of(), Map.of("intent", "string", "query", "string", "taskContextId", "string"))));
         tools.add(toolDef("task_context_report", "上报任务上下文并获取 taskContextId",
@@ -116,9 +158,11 @@ public final class McpServerController {
         JsonNode args = params.path("arguments");
         try {
             Object output = switch (name) {
+                case "turn_begin","turn_finish","turn_status","skill_read" ->
+                        turns.execute(name.equals("skill_read") ? "skill" : name.substring(5), auth, "MCP", args);
                 case "skill_match" -> catalog.match(json.treeToValue(args, MemoryController.Match.class), auth);
                 case "task_context_report" -> tasks.accept(auth, MemoryTaskContext.read(args));
-                case "trace_report" -> reportTrace(args);
+                case "trace_report" -> reportTrace(args, auth);
                 case "decision_summary_report" -> reportDecisionSummary(auth, args);
                 default -> throw new IllegalArgumentException("未知 MCP 工具 " + name);
             };
@@ -126,11 +170,11 @@ public final class McpServerController {
         } catch (IllegalArgumentException error) {
             return toolResult(error.getMessage(), true);
         } catch (ResponseStatusException error) {
-            return toolResult(error.getReason(), true);
+            return toolResult(error.getStatusCode().value() + " " + error.getReason(), true);
         }
     }
 
-    private Map<String, Object> reportTrace(JsonNode args) throws Exception {
+    private Map<String, Object> reportTrace(JsonNode args, String auth) throws Exception {
         MemoryTraceStore store = traces;
         if (args.has("events")) {
             JsonNode items = args.get("events");
@@ -141,12 +185,12 @@ public final class McpServerController {
                 require(event != null, "缺少轨迹事件");
                 events.add(event);
             }
-            store.acceptAll(events);
+            store.acceptAll(events, auth, "MCP");
             return Map.of("status", "ACCEPTED", "count", events.size());
         }
         MemoryTrace event = json.treeToValue(args, MemoryTrace.class);
         require(event != null && event.type() != null, "缺少轨迹事件");
-        store.accept(event, MemoryAccess.roleFor(event.type()));
+        store.accept(event, auth, "MCP");
         return Map.of("status", "ACCEPTED", "eventId", event.eventId(), "traceId", event.traceId());
     }
 
@@ -201,7 +245,17 @@ public final class McpServerController {
         ObjectNode root = JsonNodeFactory.instance.objectNode();
         root.put("type", "object");
         ObjectNode props = JsonNodeFactory.instance.objectNode();
-        types.forEach((k, v) -> props.set(k, JsonNodeFactory.instance.objectNode().put("type", v)));
+        types.forEach((k, v) -> {
+            ObjectNode field = props.putObject(k).put("type",v);
+            if ("array".equals(v)) {
+                JsonNode items = switch (k) {
+                    case "constraints" -> schema(List.of("id","level","code"),Map.of("id","string","level","string","code","string"));
+                    case "decisions" -> schema(List.of("action","basis"),Map.of("action","string","basis","string","toolCallId","string"));
+                    default -> JsonNodeFactory.instance.objectNode().put("type","object");
+                };
+                field.set("items", items);
+            }
+        });
         root.set("properties", props);
         ArrayNode req = JsonNodeFactory.instance.arrayNode();
         required.forEach(req::add);

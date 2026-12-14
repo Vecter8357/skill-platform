@@ -51,6 +51,14 @@ final class MemoryTraceController {
         return ResponseEntity.accepted().body(taskInbox.accept(authorization, MemoryTaskContext.read(data)));
     }
 
+    @GetMapping("/events/task-context/{id}")
+    java.util.Map<String,String> intent(@PathVariable String id,
+             @RequestHeader(name = "Authorization", required = false) String auth) {
+        var task = taskInbox.find(id).filter(t -> t.owner().equals(MemoryAccess.owner(auth)))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "任务不可用"));
+        return java.util.Map.of("intent", task.context().intent());
+    }
+
     @GetMapping("/memory-admin/task-contexts/{id}")
     MemoryTaskContext adminContext(@RequestHeader(name = "Authorization", required = false) String authorization,
                                    @PathVariable String id) {
@@ -108,7 +116,7 @@ final class MemoryTraceController {
     ResponseEntity<Void> submit(HttpServletRequest request) throws IOException {
         MemoryTrace event = store.read(body(request, 16_384), MemoryTrace.class);
         require(event != null, "缺少轨迹事件");
-        traces.accept(event, MemoryAccess.roleFor(event.type()));
+        traces.accept(event, request.getHeader("Authorization"), "HTTP");
         return ResponseEntity.accepted().build();
     }
 
@@ -132,7 +140,7 @@ final class MemoryTraceController {
     ResponseEntity<Void> submitBatch(HttpServletRequest request) throws IOException {
         MemoryTrace[] events = store.read(body(request, 524_288), MemoryTrace[].class);
         require(events != null, "缺少轨迹批次");
-        traces.acceptAll(Arrays.asList(events));
+        traces.acceptAll(Arrays.asList(events), request.getHeader("Authorization"), "HTTP");
         return ResponseEntity.accepted().build();
     }
 

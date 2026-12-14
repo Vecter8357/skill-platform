@@ -81,6 +81,7 @@ public final class MemoryDecisionSummaries {
         return store.transaction(() -> {
             var task = tasks.find(summary.taskContextId()).orElseThrow(MemoryDecisionSummaries::missing);
             if (!task.owner().equals(MemoryAccess.owner(authorization))) throw missing();
+            if (summary.traceId() != null) traces.requireOwner(summary.traceId(), task.owner());
             String key = key(summary.taskContextId(), summary.reportId());
             var prev = store.get(CATEGORY, key, 0, Summary.class);
             if (prev.isPresent() && !prev.get().equals(summary)) {
@@ -90,6 +91,7 @@ public final class MemoryDecisionSummaries {
                 store.save(CATEGORY, key, 0, summary);
                 index(key, summary, Timestamp.from(Instant.now()));
                 if (summary.traceId() != null) traces.changed(summary.traceId());
+                else traces.forTask(summary.taskContextId()).forEach(t -> traces.changed(t.id()));
             }
             return new Receipt(summary.taskContextId(), summary.reportId(), "RECEIVED");
         });
@@ -113,14 +115,17 @@ public final class MemoryDecisionSummaries {
         return summary.traceId() == null ? "" : summary.traceId();
     }
 
-    // 按上报的标识关联，工具调用引用随摘要原样交给模型。
+    // 未指定轨迹的旧摘要仅在任务唯一对应一次尝试时可用。
     List<Summary> forTrace(String taskId, String traceId) {
-        return jdbc.query("""
+        var reports = jdbc.query("""
                 SELECT s.payload FROM memory_decision_index i JOIN skill_documents s ON s.document_id=i.document_id
                 WHERE ((i.trace_id=? AND (? IS NULL OR i.task_context_id=?)) OR (i.trace_id='' AND i.task_context_id=?))
                     AND s.category=? AND s.revision=0
-                ORDER BY i.received_at DESC,i.document_id LIMIT 4
+                ORDER BY i.received_at DESC,i.document_id
                 """, (row, n) -> decode(row.getString(1)), traceId, taskId, taskId, taskId, CATEGORY);
+        if (reports.stream().anyMatch(r -> r.traceId()==null) && traces.forTask(taskId).size()!=1)
+            return reports.stream().filter(r -> r.traceId()!=null).toList();
+        return reports;
     }
 
     private Summary decode(String value) {

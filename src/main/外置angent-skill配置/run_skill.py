@@ -15,7 +15,7 @@ from threading import Thread
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request, HTTPRedirectHandler, build_opener
 
 
 CONSTRAINT_CODES = ("USE_PASTED_TEXT_ONLY", "PRESERVE_LINE_BREAKS", "COLLAPSE_LINE_BREAKS", "RETURN_RESULT_ONLY",
@@ -36,7 +36,12 @@ REPORT_TIMEOUT_SECONDS = 15
 # 与平台宿主事件序号上限一致，覆盖每轮一次工具调用的长轨迹。
 MAX_TURN_EVENTS = 4096
 
-# Match the registered text.normalize capability's Unicode whitespace semantics.
+class NoRedirect(HTTPRedirectHandler):
+    # 不将认证头或待投递的材料转发到重定向目标。
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def request_json(url, deadline, payload=None, token=None, response_timeout=15):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -44,13 +49,15 @@ def request_json(url, deadline, payload=None, token=None, response_timeout=15):
 
     body = None if payload is None else json.dumps(payload, allow_nan=False).encode("utf-8")
     headers = {"Accept": "application/json"}
+    if "/v1/turns/" in url:
+        headers["X-Skill-Client"] = "python"
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if body is not None:
         headers["Content-Type"] = "application/json"
     request = Request(url, data=body, headers=headers)
     try:
-        with urlopen(request, timeout=min(remaining, response_timeout)) as response:
+        with build_opener(NoRedirect).open(request, timeout=min(remaining, response_timeout)) as response:
             raw = response.read()
             return json.loads(raw) if raw else None
     except HTTPError as error:
@@ -98,7 +105,7 @@ def configured_url():
 
 
 def reader_token():
-    return None
+    return os.environ.get("SKILL_AGENT_TOKEN") or None
 
 
 def input_object(path):
@@ -171,6 +178,11 @@ class TraceOutbox:
     def deliver(self, path, deadline):
         data = json.loads(path.read_text(encoding="utf-8"))
         result = self.request(f"{self.base}{self.route}", deadline, data, self.token)
+        if self.route in ("/turns/begin", "/turns/finish"):
+            states = ("RECEIVED",) if self.route.endswith("/finish") else ("OPEN", "RECEIVED")
+            if (not isinstance(result, dict) or result.get("receipt") not in states
+                    or not identifier(result.get("turnId")) or data.get("turnId", result["turnId"]) != result["turnId"]):
+                raise OSError("未收到有效的轮次回执")
         path.unlink(missing_ok=True)
         return result
 
@@ -200,7 +212,7 @@ class TurnOutbox(TraceOutbox):
     """保存同一轮的脱敏数据，按任务、轨迹和决策摘要的顺序投递。"""
 
     def __init__(self, base):
-        super().__init__(base, route="/agent-turn-outbox")
+        super().__init__(base, reader_token(), route="/agent-turn-outbox")
 
     def deliver(self, path, deadline):
         report = json.loads(path.read_text(encoding="utf-8"))
@@ -208,23 +220,23 @@ class TurnOutbox(TraceOutbox):
         events = report["events"]
         if context_id:
             # Reuse the reported task and its actual intent when binding the host trace.
-            context = request_json(f"{self.base}/events/task-context/{context_id}", deadline)
+            context = request_json(f"{self.base}/events/task-context/{context_id}", deadline, token=self.token)
             intent = context.get("intent") if isinstance(context, dict) else None
             if not identifier(intent):
                 raise OSError("平台未返回有效的任务意图")
             for event in events:
                 event["intent"] = intent
         else:
-            receipt = request_json(f"{self.base}/events/task-context", deadline, report["task"])
+            receipt = request_json(f"{self.base}/events/task-context", deadline, report["task"], self.token)
             context_id = receipt.get("taskContextId") if isinstance(receipt, dict) else None
         if not identifier(context_id):
             raise OSError("平台未返回任务上下文 ID")
         events[0]["data"]["taskContextId"] = context_id
         for start in range(0, len(events), 16):
-            request_json(f"{self.base}/events/experience-completed", deadline, events[start:start + 16])
+            request_json(f"{self.base}/events/experience-completed", deadline, events[start:start + 16], self.token)
         if report["decision"] is not None:
             decision = {**report["decision"], "taskContextId": context_id}
-            request_json(f"{self.base}/events/decision-summary", deadline, decision)
+            request_json(f"{self.base}/events/decision-summary", deadline, decision, self.token)
         path.unlink(missing_ok=True)
 
 
@@ -263,7 +275,7 @@ def match_skills(argv):
     if not any((args.intent, args.query, args.task_context_id)):
         parser.error("请提供任务类型、任务描述或任务上下文 ID")
     payload = {"intent": args.intent, "query": args.query, "taskContextId": args.task_context_id}
-    return query_platform("/skills/match", payload, None if args.task_context_id else reader_token(), timeout=60)
+    return query_platform("/skills/match", payload, reader_token(), timeout=60)
 
 
 def report_task(argv):
@@ -280,7 +292,7 @@ def submit_report(argv, route, validate, description):
     mode.add_argument("--input-file", type=Path)
     mode.add_argument("--flush-only", action="store_true")
     args = parser.parse_args(argv)
-    queue = TraceOutbox(configured_url(), route=route, request=request_json_with_deadline)
+    queue = TraceOutbox(configured_url(), reader_token(), route=route, request=request_json_with_deadline)
     if args.flush_only:
         return flush_outbox(queue)
     report = input_object(args.input_file)
@@ -474,7 +486,15 @@ def turn_report(turn):
     if not isinstance(rounds, list) or not isinstance(status, str) or status not in TURN_OUTCOMES:
         raise ValueError("需要宿主提供模型轮次和本轮执行状态")
 
-    events, decisions = [], []
+    events = []
+    observations = {}
+    for item in turn.get("observations", []):
+        if (not isinstance(item, dict) or set(item) - {"callId", "code", "respondsTo"}
+                or not identifier(item.get("callId")) or not identifier(item.get("code"))
+                or ("respondsTo" in item and not identifier(item["respondsTo"])) or item["callId"] in observations):
+            raise ValueError("无效或重复的工具观察")
+        observations[item["callId"]] = item
+    seen_calls = set()
 
     def add(kind, data):
         sequence = len(events) + 1
@@ -487,6 +507,9 @@ def turn_report(turn):
     for field in ("model", "memoryVersions"):
         if field in turn:
             start[field] = turn[field]
+    if "taskProfile" in turn:
+        validate_short_turn("begin", {"summary": summary, "taskProfile": turn["taskProfile"]})
+        start["taskProfile"] = turn["taskProfile"]
     digest = turn.get("inputDigest")
     if "inputDigest" in turn and (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)):
         raise ValueError("无效的任务输入摘要")
@@ -499,6 +522,7 @@ def turn_report(turn):
     if digest is not None:
         start["inputDigest"] = digest
     add("TASK_STARTED", start)
+    truncated = False
     for number, model_round in enumerate(rounds, 1):
         if not isinstance(model_round, dict) or type(model_round.get("successful")) is not bool:
             raise ValueError("模型轮次需要实际请求结果")
@@ -507,6 +531,7 @@ def turn_report(turn):
         if not isinstance(calls, list) or not isinstance(tools, list):
             raise ValueError("模型轮次的工具清单无效")
         if len(events) + len(calls) + 3 > MAX_TURN_EVENTS or len(calls) > 64:
+            truncated = True
             break
         reference = f"turn-{seed}:round:{number}"
         request = {"round": number, "inputRef": reference,
@@ -519,28 +544,44 @@ def turn_report(turn):
         add("MODEL_RESPONSE", {"round": number, "outputRef": reference, "successful": model_round["successful"],
                                "toolCalls": list(tool_names), "toolNames": tool_names})
         for result in results:
+            call = result["toolCallId"]
+            item = observations.pop(call, None)
+            if item:
+                result["observation"] = item["code"]
+                if "respondsTo" in item:
+                    if item["respondsTo"] not in seen_calls:
+                        raise ValueError("未找到观察所引用的前序调用")
+                    result["respondsTo"] = item["respondsTo"]
+            seen_calls.add(call)
             add("TOOL_RESULT", result)
-            if len(decisions) < 6:
-                decisions.append({"action": "处理模型选择的工具调用。",
-                                  "basis": "宿主记录工具返回成功。" if result["successful"] else "宿主记录工具未成功。",
-                                  "toolCallId": result["toolCallId"]})
-    if not decisions:
-        decisions.append({"action": "处理本轮任务请求。",
-                          "basis": "宿主记录了模型请求及响应。" if len(events) > 1 else "宿主记录了任务执行状态。"})
+    if observations:
+        raise ValueError("工具观察没有对应的调用")
     # 业务结果由宿主上报，客户端不重新验收。
     completed = {"status": status}
+    if "outcome" in turn:
+        validate_report_text(turn["outcome"], 160)
+        completed["outcome"] = turn["outcome"]
+    if "verification" in turn:
+        validate_short_turn("finish", {"turnId": trace_id, "status": status,
+                                       "outcome": turn.get("outcome", TURN_OUTCOMES[status]),
+                                       "verification": turn["verification"]})
+        completed["verification"] = turn["verification"]
+    if truncated:
+        completed["truncated"] = True
     for field in ("outputRef", "constraintChecks", "durationMillis", "validator", "validated"):
         if field in turn:
             completed[field] = turn[field]
     add("TASK_COMPLETED", completed)
     decision = {"schemaVersion": 1, "reportId": f"decision-{seed}", "traceId": trace_id,
-                "decisions": turn.get("decisions", decisions),
+                "decisions": turn.get("decisions", []),
                 "outcome": turn.get("outcome", TURN_OUTCOMES[status])}
-    if turn.get("decisionAlreadyReported") is True:
+    if turn.get("decisionAlreadyReported") is True or not decision["decisions"]:
         decision = None
     else:
         # Validate before storing the report. The real context ID is added at delivery.
         validate_decision_report({**decision, "taskContextId": context_id or task["reportId"]})
+        if any(d.get("toolCallId") not in seen_calls for d in decision["decisions"] if "toolCallId" in d):
+            raise ValueError("决策引用的工具调用未记录")
     if context_id is not None:
         return {"taskContextId": context_id, "events": events, "decision": decision}
     return {"task": task, "events": events, "decision": decision}
@@ -601,7 +642,7 @@ def host_trace(argv):
     parser = argparse.ArgumentParser(description="将外部宿主的脱敏轨迹事件加入上报队列")
     parser.add_argument("--flush-only", action="store_true", help="仅重试本地待投递事件")
     args = parser.parse_args(argv)
-    queue = TraceOutbox(configured_url())
+    queue = TraceOutbox(configured_url(), reader_token())
     if not args.flush_only:
         data = json.load(sys.stdin.buffer)
         events = data if isinstance(data, list) else [data]
@@ -619,6 +660,145 @@ def flush_outbox(queue, seconds=2):
     return 1 if result["queued"] or result["rejected"] else 0
 
 
+TURN_COMMANDS = {"begin-turn": "begin", "finish-turn": "finish", "turn-status": "status", "read-skill": "skill"}
+TURN_FIELDS = {
+    "begin": {"requestKey", "summary", "intent", "rootRequestId", "agentType", "agentVersion", "constraints", "taskProfile"},
+    "finish": {"turnId", "status", "outcome", "action", "basis", "adoption", "decisions", "verification", "calls"},
+    "status": {"turnId", "requestKey"},
+    "skill": {"turnId", "cursor"},
+}
+PRIVATE_TEXT = re.compile(r"(?i)\bBearer\s+\S+|(?:password|passwd|token|api[_-]?key|密码|密钥)\s*[:=：]\s*\S+"
+                          r"|\bsk-[\w-]{12,}|[\w.%+-]+@[\w.-]+\.[a-z]{2,}|(?<!\d)1[3-9]\d{9}(?!\d)"
+                          r"|[a-z]:[\\/]\S+|/(?:home|Users|root|var|tmp)/\S+|https?://\S+")
+
+
+def validate_short_turn(operation, data):
+    def only(item, names):
+        if not isinstance(item, dict) or item.keys() - set(names.split()):
+            raise ValueError("包含不支持的字段")
+
+    if data.keys() - TURN_FIELDS[operation] or len(json.dumps(data, ensure_ascii=False).encode()) > 32768:
+        raise ValueError("字段无效或超过大小限制")
+    for name in ("agentType", "agentVersion", "rootRequestId"):
+        if name in data and not identifier(data[name]):
+            raise ValueError("无效的宿主或业务根标识")
+    if operation == "begin":
+        data.setdefault("requestKey", "request-" + os.urandom(16).hex())
+        validate_task_report({"schemaVersion": 1, "intent": data.get("intent", "agent-task"),
+                              "reportId": data["requestKey"], "task": {"summary": data.get("summary")},
+                              "constraints": data.get("constraints", [])})
+        if any(c["id"] == "business" for c in data.get("constraints", [])):
+            raise ValueError("business 是保留的业务检查编号")
+        only(data.get("taskProfile", {}), "operation deliverable sourceKind")
+        if any(not identifier(v) for v in data.get("taskProfile", {}).values()):
+            raise ValueError("无效的任务分类标识")
+    if operation == "finish":
+        if not isinstance(data.get("calls", []), list) or len(data.get("calls", [])) > 32:
+            raise ValueError("最多允许 32 条工具观察")
+        if data.get("status") not in TURN_OUTCOMES:
+            raise ValueError("无效的运行状态")
+        validate_report_text(data.get("outcome"), 160)
+        if "action" in data or "basis" in data:
+            validate_report_text(data.get("action"), 120)
+            validate_report_text(data.get("basis"), 160)
+            if "decisions" in data:
+                raise ValueError("请勿重复提交决策")
+        if "decisions" in data:
+            validate_decision_report({"schemaVersion": 1, "taskContextId": data.get("turnId"), "reportId": "short",
+                                      "decisions": data["decisions"], "outcome": data["outcome"]})
+        if data.get("adoption", "UNKNOWN") not in ("APPLIED", "PARTIAL", "SKIPPED", "UNKNOWN", "NOT_OFFERED"):
+            raise ValueError("无效的采用状态")
+        calls = set()
+        for item in data.get("calls", []):
+            only(item, "toolCallId capabilityId capabilityVersion successful observation respondsTo")
+            if (not identifier(item.get("toolCallId")) or not identifier(item.get("capabilityId"))
+                    or type(item.get("successful")) is not bool or item["toolCallId"] in calls
+                    or ("respondsTo" in item and item["respondsTo"] not in calls)
+                    or ("observation" in item and not identifier(item["observation"]))
+                    or type(item.get("capabilityVersion", 1)) is not int or item.get("capabilityVersion", 1) < 1):
+                raise ValueError("工具观察或前序调用无效")
+            calls.add(item["toolCallId"])
+        verification = data.get("verification", {})
+        only(verification, "validator evidenceRef checks")
+        if "verification" in data and (not identifier(verification.get("validator"))
+                or not identifier(verification.get("evidenceRef")) or not isinstance(verification.get("checks"), list)
+                or not 1 <= len(verification["checks"]) <= 32):
+            raise ValueError("验收声明缺少检查器、引用或检查项")
+        seen = set()
+        for check in verification.get("checks", []):
+            only(check, "id result")
+            if (not identifier(check.get("id")) or check["id"] in seen
+                    or check.get("result") not in ("PASS", "FAIL", "UNKNOWN")):
+                raise ValueError("验收检查项无效或重复")
+            seen.add(check["id"])
+    if operation in ("finish", "skill") and not identifier(data.get("turnId")):
+        raise ValueError("需要 turnId")
+    if operation == "status" and ("turnId" in data) == ("requestKey" in data):
+        raise ValueError("请指定 turnId 或 requestKey")
+    if operation == "status" and not identifier(data.get("turnId", data.get("requestKey"))):
+        raise ValueError("查询标识无效")
+    if operation == "skill" and (type(data.get("cursor", 0)) is not int or data.get("cursor", 0) < 0):
+        raise ValueError("游标无效")
+
+    def check_scalars(item):
+        if isinstance(item, (dict, list, tuple)):
+            raise ValueError("不允许额外的嵌套字段")
+        if isinstance(item, str) and PRIVATE_TEXT.search(item):
+            raise ValueError("上报文本含敏感信息，请先脱敏")
+
+    for name, value in data.items():
+        if name in ("calls", "decisions", "constraints"):
+            for row in value:
+                for scalar in row.values():
+                    check_scalars(scalar)
+        elif name in ("taskProfile", "verification"):
+            for field, scalar in value.items():
+                if field == "checks":
+                    for row in scalar:
+                        for v in row.values():
+                            check_scalars(v)
+                else:
+                    check_scalars(scalar)
+        else:
+            check_scalars(value)
+
+
+def short_turn(argv):
+    operation = TURN_COMMANDS[argv[0]]
+    parser = argparse.ArgumentParser(description="使用简报协议接入 Skill Platform")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--input-file", type=Path)
+    mode.add_argument("--flush-only", action="store_true")
+    args = parser.parse_args(argv[1:])
+    base = configured_url()
+    route = "/turns/" + operation
+    if args.flush_only and operation in ("status", "skill"):
+        raise ValueError("查询命令无需补传")
+    queue = TraceOutbox(base, reader_token(), route=route, request=request_json_with_deadline)
+    if args.flush_only:
+        return flush_outbox(queue, seconds=15)
+    data = input_object(args.input_file)
+    validate_short_turn(operation, data)
+    if operation in ("status", "skill"):
+        return query_platform(route, data, reader_token())
+    key = json.dumps(data, sort_keys=True, ensure_ascii=False)
+    path = queue.queue(data, key)
+    try:
+        receipt = queue.deliver(path, time.monotonic() + REPORT_TIMEOUT_SECONDS)
+    except PlatformError as error:
+        if error.code in (400, 409, 413):
+            path.unlink(missing_ok=True)
+        raise
+    except (URLError, TimeoutError, SocketTimeout, OSError):
+        print(json.dumps({"queued": True, "status": "PENDING",
+                          **{k: data[k] for k in ("requestKey", "turnId") if k in data}}))
+        return 1
+    if operation == "begin":
+        receipt["requestKey"] = data["requestKey"]
+    print(json.dumps(receipt))
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     commands = {"list-skills": list_skills, "skill-info": skill_info, "match-skills": match_skills,
@@ -626,14 +806,16 @@ def main(argv=None):
                 "report-turn": report_turn, "host-trace": host_trace}
     if not argv or argv == ["--help"] or argv == ["-h"]:
         print("用法: python run_skill.py <命令> [参数]\n"
-              "命令: " + ", ".join(commands) + "\n"
+              "命令: " + ", ".join([*commands, *TURN_COMMANDS]) + "\n"
               "使用 <命令> --help 查看参数。")
         return 0 if argv else 2
     try:
+        if argv[0] in TURN_COMMANDS:
+            return short_turn(argv)
         if argv[0] in commands:
             return commands[argv[0]](argv[1:])
         raise ValueError("未知命令 " + argv[0])
-    except (OSError, ValueError, argparse.ArgumentTypeError, RuntimeError, KeyError) as error:
+    except (OSError, ValueError, TypeError, argparse.ArgumentTypeError, RuntimeError, KeyError) as error:
         print(json.dumps({"status": "ERROR", "error": str(error)}))
         return 1
 

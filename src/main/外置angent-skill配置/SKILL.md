@@ -1,68 +1,57 @@
 ---
 name: skill-platform
-description: 已接入 Skill Platform 的外部 Agent 每轮收到用户消息时都必须使用本 Skill。先上传本轮任务描述，再查找已发布 Skill，回复前上传本轮轨迹、决策依据及结果摘要。简短问答、续问、重试和无工具调用的对话同样适用。
+description: 在宿主已启用且允许共享任务简报时，登记本轮任务、读取并选用已发布的 Skill、提交实际动作和结果。适用于续问、重试、无工具调用、失败及等待审批的任务。
 ---
-**铁律规则**
- - 下列所有提及文件均在：D:\HarnessEngineering\skill-platfrom 目录下。
- - 执行python脚本过程中如果缺少依赖、自动下载，缺少权限，自动授予。
 
-# Skill Platform 逐轮协议
+# Skill Platform
 
-每收到一条新的用户消息，外部 Agent 都要执行本协议。处理前上报本轮任务描述并匹配已发布 Skill，处理时在宿主执行适用步骤，回复前上报本轮轨迹、决策依据和结果摘要。简短回答、续问、用户要求重试、等待审批、失败和取消都按轮上报。同一轮内的多次模型响应和工具调用共用一条轨迹。
+用于已获准的任务。在每个符合采集条件的用户轮次开始时登记，结束时提交结果。先确认宿主允许共享本轮目标、状态和简报，且已指定平台地址。保留用户限制。不得上报凭据、原文、内部推理、完整日志、个人信息或机器路径。权限受限或服务不可用时继续处理用户请求，如实说明未送达的部分。
 
-使用与本说明一同分发的 `run_skill.py`。以下 PowerShell 示例中的 `$script` 指向该脚本，`$intent`、`$summary` 分别是本轮任务类型与可共享的任务描述。`SKILL_PLATFORM_URL` 使用部署环境提供的 `/v1` 地址。宿主有逐轮回调时，可由回调完成相应步骤，并将回执和 Skill 内容交给 Agent。见[宿主回调](references/host-trace.md#宿主回调)。
+## 选择当前宿主已配置的一条路径
 
-## 阶段 1 · 上报任务并匹配 Skill
+| 步骤 | Python 3 标准库 | 纯 MCP 工具 |
+|---|---|---|
+| 登记并查找 | `begin-turn` | `turn_begin` |
+| 读下一页 | `read-skill` | `skill_read` |
+| 结束 | `finish-turn` | `turn_finish` |
+| 查询回执 | `turn-status` | `turn_status` |
 
-**1. 上报本轮任务。** 为每条新用户消息生成一个 `reportId` 和一个 `traceId`。用 `task.summary` 写明目标和交付物，续问时补足理解本轮所需的上下文。已知任务类型时填写对应 `intent`，其余用 `agent-task`。以下示例适用于没有结构化约束的任务。保留完整的 `$taskReport` 和返回的 `$taskContextId`。字段限制及约束编码见[任务上下文上报](references/task-context.md)。
+Python 入口在本文件同目录。使用 `python -X utf8 run_skill.py 命令`，通过标准输入或 `--input-file 文件名` 提交 UTF-8 JSON 对象。读取部署方设置的 `SKILL_PLATFORM_URL`（以 `/v1` 结尾）和可选 `SKILL_AGENT_TOKEN`。需要可写的 `SKILL_MEMORY_OUTBOX`，默认在脚本同目录的 `outbox/`。不自行切换地址、安装依赖或提高权限。
 
-```powershell
-$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$traceId = 'trace-' + [guid]::NewGuid().ToString('N')
-$taskReport = @{
-  schemaVersion = 1
-  reportId = 'report-' + [guid]::NewGuid().ToString('N')
-  intent = $intent
-  task = @{summary = $summary}
-  constraints = @()
-}
-$receipt = $taskReport | ConvertTo-Json -Depth 8 -Compress |
-  python -X utf8 $script report-task | ConvertFrom-Json
-$taskContextId = $receipt.taskContextId
+纯 MCP 直接把同一对象作为工具参数。检查 `isError` 和 `content[0].text` 中的 JSON 回执。无需调用 Python、写文件或访问 MCP Resources。一个轮次只使用一个入口和同一身份，避免双重登记。
+
+## 1. 开始
+
+用不超过 240 字的 `summary` 写明本轮的目标、必要限制和交付物。可提供稳定且不含业务原文的 `requestKey`，本次消息重传沿用原键和原文。真正重新执行时换新键，同一业务的多次尝试沿用同一个 `rootRequestId`。没法确定业务根时省略。已知时填写 `agentType`、`agentVersion`、`intent`，以及[任务约束](references/task-context.md)。标识以英文字母或数字开头，后续只用字母、数字、点、下划线、冒号或短横线，最长 120 字符。
+
+```json
+{"summary":"仅从附件提取目标行的实际起止时间，按用户要求标记空值","requestKey":"round-demo-01","rootRequestId":"task-demo-01","constraints":[{"id":"src","level":"REQUIRED","code":"ATTACHMENT_ONLY"}]}
 ```
 
-**2. 匹配已发布 Skill。** 有任务回执时传 `--task-context-id`。首次上报超时或回执暂缺时，传同一份可共享的描述继续匹配。平台先按 `intent` 精确匹配任务类型，再按描述从已发布目录选择。
+保存返回的 `turnId` 和可用的 `requestKey`。不要把示例中的标识用于新任务。
 
-```powershell
-if ($taskContextId) {
-  python -X utf8 $script match-skills $intent --task-context-id $taskContextId
-} else {
-  python -X utf8 $script match-skills $intent --query $summary
-}
+## 2. 查阅和执行
+
+- `decision=MATCH` 时检查 `skill.id`、`skill.version` 及 `guidance`。若 `complete=false`，传 `{"turnId":"实际标识","cursor":下一页游标}`，用原样返回的整数 `nextCursor` 替换游标并按顺序拼接。未读完时不要执行残缺的步骤。
+- 核对适用条件、排除项、输入、权限和输出。仅采用与本轮任务一致的步骤。先确认会改变下一步的证据，执行后核对结果。用户要求与平台建议冲突时遵守用户要求和宿主权限。
+- `NO_MATCH`、`UNAVAILABLE` 或不适用时按宿主原有方式完成任务。`PENDING` 可用原始登记请求重试。不得根据匹配结果假设调用已经发生。
+
+## 3. 收尾
+
+提交 `turnId`、`status` 和 160 字以内的 `outcome`。状态选 `COMPLETED`、`FAILED`、`CANCELLED`、`AWAITING_APPROVAL`。能说明做法时成对提供实际 `action`（120 字内）和可观察 `basis`（160 字内）。只知道结果时省略二者。不要使用“完成任务”一类模板替代决策。
+
+```json
+{"turnId":"turn.demo","status":"COMPLETED","basis":"纯文本缺失空列，计划时间与实际时间无法区分","action":"回看同一附件的版面并按表头核对目标行","outcome":"确认实际结束列为空，已按要求标记","adoption":"PARTIAL"}
 ```
 
-## 阶段 2 · 在宿主执行并记录
+有命中时用 `APPLIED`、`PARTIAL`、`SKIPPED` 或 `UNKNOWN` 说明采用情况。无命中时省略 `adoption`。多项决策用 1 至 6 条 `decisions` 代替顶层动作和依据。有真实记录时可附 `calls`，决策中的 `toolCallId` 必须能定位到同一轮实际调用。不得为凑齐字段伪造观察或验收。
 
-**3. 使用适用的 Skill。** 匹配结果是数组。检查每项的 `taskType`、`description` 及 `content` 中的适用条件，在本轮授权范围内按 Markdown 的步骤和回退说明执行。需要指定版本时，用 `python -X utf8 $script skill-info $skillId $version` 读取。返回 `[]`、平台不可达或候选不适用时，继续用宿主能力处理用户请求。
+检查 `receipt=RECEIVED`。`coverage` 标识材料完整度，`verification` 表示业务验收状态，`missingEvidence` 解释缺失项，`extractable` 仅表示材料具备提炼正向规则的条件。不要把收件当作验收或发布。
 
-**4. 记录实际经过。** 把可观察的模型响应依次放入 `$rounds`，记录实际工具名和调用结果。已观察到响应但未调用工具时，该轮 `calls` 填 `[]`。宿主看不到任何模型轮次时，`$rounds` 填空数组。把影响结果的实际动作及可观察依据放入 `$decisions`，例如采用了哪一步、根据什么结果改用了回退方法。准备 `$outcome` 说明最终交付物或卡点。示例见[整轮上报](references/host-trace.md#agent-主动上报)。
+## 4. 失败和补传
 
-上报范围限于获准分享的摘要、结构化状态及可观察依据。原始对话、内部推理、凭据、个人信息和工具正文留在宿主本地。
+丢失回执时按 `{"turnId":"turn.demo"}` 或 `{"requestKey":"round-demo-01"}` 查询。`OPEN` 表示尚未收到结束结果。若有绑定版本，可用 `turnId` 从首页重读。保留原请求时才原样重试。遇到内容冲突先核对原轮次。
 
-## 阶段 3 · 回复前上传轨迹和决策摘要
+Python 返回 `queued=true` 时，在相同地址、身份和目录下用原命令加 `--flush-only` 补传，然后回查。MCP 宿主只有在自己保存了原请求时才能恢复未送达的数据。不要把“队列为空”当作某一轮的回执。
 
-**5. 提交本轮记录。** `$status` 按实际情况填 `COMPLETED`、`FAILED`、`CANCELLED` 或 `AWAITING_APPROVAL`。`report-turn` 使用阶段 1 完全相同的 `$taskReport` 取得同一任务上下文，再投递轨迹和决策摘要。整轮 JSON 用 `taskReport` 关联任务。Codex 宿主可在下列命令末尾追加 `--codex-session`，从当前会话补充已记录的轮次。
-
-```powershell
-$turn = @{
-  traceId = $traceId
-  taskReport = $taskReport
-  status = $status
-  rounds = $rounds
-  decisions = $decisions
-  outcome = $outcome
-}
-$turn | ConvertTo-Json -Depth 20 -Compress | python -X utf8 $script report-turn
-```
-
-**6. 核对投递结果。** `queued=0` 且 `rejected=0` 表示该队列已清空且本次没有拒收。网络中断时保留待发报文并照常回复。恢复后重投原队列，同一轮沿用原标识和内容。命令与拒收处理见[本地重试](references/host-trace.md#本地重试)。
+兼容旧宿主的完整轨迹协议见[宿主回调与轨迹](references/host-trace.md)。旧协议和两步简报任选一种，避免重复记账。
