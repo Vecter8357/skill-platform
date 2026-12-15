@@ -1,0 +1,33 @@
+server:
+  address: ${SKILL_BIND_ADDRESS:127.0.0.1}
+  port: ${SKILL_PORT:8899}
+  tomcat:
+    max-http-form-post-size: 4MB
+spring:
+  task:
+    scheduling:
+      pool:
+        size: 3
+  datasource:
+    url: ${SKILL_DB_URL:jdbc:h2:file:./data/skill-platform}
+  servlet:
+    multipart:
+      max-file-size: 4MB
+      max-request-size: 5MB
+skill-platform:
+  mcp:
+    server-enabled: ${SKILL_MCP_SERVER_ENABLED:true}
+    origins: ${SKILL_MCP_ORIGINS:}
+  memory:
+    enabled: ${SKILL_MEMORY_ENABLED:true}
+    admin-token: ${SKILL_MEMORY_ADMIN_TOKEN:}
+    agent-tokens: ${SKILL_AGENT_TOKENS:}
+    batch-size: ${SKILL_MEMORY_BATCH_SIZE:12}
+    settle-delay: ${SKILL_MEMORY_SETTLE_DELAY:600s}
+    schedule-ms: ${SKILL_MEMORY_BATCH_INTERVAL_MS:86400000}
+    model:
+      api-key: ${ZHIPU_API_KEY:}
+      model-name: ${ZHIPU_MODEL_NAME:gpt-6-luna}
+      temperature: 0.0
+      base-url: ${ZHIPU_BASE_URL:https://hub.linux.do/v1}
+      timeout: ${ZHIPU_TIMEOUT:600s}

@@ -16,7 +16,11 @@ start, end = ("<!-- usage-scenario:v1:" + k + " -->" for k in ("start", "end"))
 assert source.count(start) == source.count(end) == 1
 protocol = source.split(start)[1].split(end)[0].strip() + "\n"
 assert all(f"{i}. **" in protocol for i in range(1, 7))
-assert all(key in protocol for key in ("usageScenario","SKIPPED","onlyIds","targets","adoptions","items","GROUP","SKILL","nextRef"))
+assert all(key in protocol for key in (
+    "usageScenario", "prefix", "ignoreCase", "allowNamedPrefixException",
+    "SKIPPED", "onlyIds", "targets", "adoptions", "items", "GROUP", "SKILL",
+    "nextRef", "cursor", "file", "GROUP 只返回直接下级", "SKILL 才返回正文"
+))
 manifest = out / "mcp-usage-scenario-v1.md"
 manifest.write_bytes(protocol.encode())
 package = out / "skill-platform-access-v1.zip"
