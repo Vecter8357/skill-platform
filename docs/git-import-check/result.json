@@ -1,0 +1,1152 @@
+{
+  "repo" : "https://github.com/anbeime/skill.git",
+  "branch" : "main",
+  "commit" : "1f7a54a4e02fcd69289d7003be33ae2f10b85bc9",
+  "tree" : "d1250521f24eb2e7c3fd25c77710da3b26c0ea61",
+  "regularFiles" : 4362,
+  "gitlinksNotFollowed" : [ "skills/NanoBanana-PPT-Skills", "skills/ai-drawio", "skills/anything-to-notebooklm/anything-to-notebooklm", "skills/baoyu-skills", "skills/jiamu-skills" ],
+  "skillPaths" : 137,
+  "uniqueBlobs" : 135,
+  "skillBytesByPath" : 1413324,
+  "underSkills" : 129,
+  "sourceUsageScenario" : 0,
+  "assignWhen" : 9,
+  "dependencyKey" : 30,
+  "duplicateNamesSameBlob" : [ "awesome-jev", "native-subtitle-quote-image" ],
+  "duplicateNamesDifferentBlobs" : [ "article-illustrator", "couple-photo-orchestrator", "infinitetalk", "x-article-publisher", "xiaoyue-companion" ],
+  "outcome" : {
+    "CHOOSE_SOURCE" : 14,
+    "DRAFT" : 121,
+    "RENAME" : 1,
+    "TEMPLATE" : 1
+  },
+  "nestedExcludingRoot" : 36,
+  "draftsWithoutOtherRegularFiles" : 23,
+  "inMemoryCheck" : {
+    "created" : 121,
+    "createdOnRepeat" : 0,
+    "draftReadsRejected" : 121,
+    "legacyReviewKeyMissing" : true,
+    "legacyListAndExactMatchIncludeBody" : true,
+    "sampleId" : "frontend-design",
+    "sampleBlob" : "f92eddf83d1ded2eedb098fca091fa6a73bc17e8",
+    "sampleOriginalBytes" : 4543,
+    "sampleLegacyViewJsonBytes" : 4997,
+    "sampleProjectedJsonBytes" : 555,
+    "projectedKeys" : [ "id", "version", "description", "usageScenario" ],
+    "sampleBodyRoundTrip" : true,
+    "agentDecisionTested" : false,
+    "HTTP" : {
+      "exactBody" : true,
+      "guidanceBytesOnBegin" : 2048,
+      "pages" : 3
+    },
+    "MCP" : {
+      "exactBody" : true,
+      "guidanceBytesOnBegin" : 2048,
+      "pages" : 3
+    },
+    "Python" : {
+      "exactBody" : true,
+      "guidanceBytesOnBegin" : 2048,
+      "pages" : 3
+    }
+  },
+  "entries" : [ {
+    "path" : "SKILL.md",
+    "id" : "xiaoyue-companion",
+    "blob" : "42ac9da8f3affa4c6744ce02486ff39f0ce897a5",
+    "bytes" : 6550,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "antinet-agentteams/skills/doc-parse/SKILL.md",
+    "id" : "doc-parse",
+    "blob" : "3deb88f19c569fd37b1cc17a4465fcd4daa1500b",
+    "bytes" : 2135,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "antinet-agentteams/skills/four-color-cards/SKILL.md",
+    "id" : "four-color-cards",
+    "blob" : "b14172095c86df204b5f462e345c753537f948bd",
+    "bytes" : 2953,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "antinet-agentteams/skills/provenance/SKILL.md",
+    "id" : "provenance",
+    "blob" : "48cca8620b74b9968dad5e071cda33107b347f3f",
+    "bytes" : 2222,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "antinet-agentteams/skills/security-scan/SKILL.md",
+    "id" : "security-scan",
+    "blob" : "557a2bb15cfc70dcbd3e761daff60781b048fa64",
+    "bytes" : 2255,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "my-skills/07-微信自动化/wechat-auto-sender/SKILL.md",
+    "id" : "wechat-auto-sender",
+    "blob" : "f9e470791e0cc40d4d976950b027899340f8dbae",
+    "bytes" : 6605,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "projects/companion-simple/SKILL.md",
+    "id" : "xiaoyue-companion",
+    "blob" : "0f26aa54c93a961c09319ae26bfd88d248ddb3ac",
+    "bytes" : 6733,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "projects/companion-skill/SKILL.md",
+    "id" : "companion-skill",
+    "blob" : "3766e9941698655f3313640b93216c7a1cb4efc1",
+    "bytes" : 4662,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/RuiC-card-skill/RuiC-card-skill/SKILL.md",
+    "id" : "RuiC-card-skill",
+    "blob" : "54caa2b36ef4f74f2ef349b95add5103de7b18e6",
+    "bytes" : 11132,
+    "outcome" : "RENAME",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/_template/SKILL.md",
+    "id" : "skill-template",
+    "blob" : "73f4976725451c103f46db12673074be22aaf618",
+    "bytes" : 1334,
+    "outcome" : "TEMPLATE",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/agent-team/agent-team/SKILL.md",
+    "id" : "agent-team",
+    "blob" : "1545c3b175bc4e774fe67652ef7b59c439059331",
+    "bytes" : 17639,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/agentkit-multimedia-shopping/agentkit-multimedia-shopping/SKILL.md",
+    "id" : "agentkit-multimedia-shopping",
+    "blob" : "9377654f6a86cb45c748610517d479e47442f0c8",
+    "bytes" : 7462,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/anatomy/anatomy/SKILL.md",
+    "id" : "anatomy",
+    "blob" : "36f22e400814d84e41fa6c0568928d9d5620c47a",
+    "bytes" : 33589,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/ancient-rap-battle/ancient-rap-battle/SKILL.md",
+    "id" : "ancient-rap-battle",
+    "blob" : "7a8a72c71797c3eb94e93a1b6654d7d946333037",
+    "bytes" : 6946,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/antinet-doc-parse/SKILL.md",
+    "id" : "antinet-doc-parse",
+    "blob" : "31abf849a3733fb522730ceb180dd2b0cc3bfd62",
+    "bytes" : 2272,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/antinet-four-color-cards/SKILL.md",
+    "id" : "antinet-four-color-cards",
+    "blob" : "1686baa5a175e01b8db068102d83548836e6be04",
+    "bytes" : 3121,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/antinet-provenance/SKILL.md",
+    "id" : "antinet-provenance",
+    "blob" : "6973e5bb86204f9908aea23ae83b13edf79d0860",
+    "bytes" : 2370,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/antinet-security-scan/SKILL.md",
+    "id" : "antinet-security-scan",
+    "blob" : "3167c1b3bd0f7fd2e2584d8e94d3a26ef61f889f",
+    "bytes" : 2375,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/anything2explainer/anything2explainer/SKILL.md",
+    "id" : "anything2explainer",
+    "blob" : "a9d4705e6c23ea951dc81d21fd9f14f7dbe90899",
+    "bytes" : 21395,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/archify/SKILL.md",
+    "id" : "archify",
+    "blob" : "b130e5cbcb4a781ccb25c3fff02efe197bf7e1b3",
+    "bytes" : 16041,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/article-illustrator/article-illustrator/SKILL.md",
+    "id" : "article-illustrator",
+    "blob" : "55629fab3427664296b645de4801da15877a86de",
+    "bytes" : 4970,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/atutun-xhs-cover/atutun-xhs-cover/SKILL.md",
+    "id" : "atutun-xhs-cover",
+    "blob" : "88a24dfc81440602dc3e97f3580498abb354ecf3",
+    "bytes" : 21649,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/awesome-jev/awesome-jev/SKILL.md",
+    "id" : "awesome-jev",
+    "blob" : "6169963d060eee4c6599b6fc4ab98fa02f89a5a9",
+    "bytes" : 3586,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/awesome-jev/awesome-jev/skills/awesome-jev/SKILL.md",
+    "id" : "awesome-jev",
+    "blob" : "6169963d060eee4c6599b6fc4ab98fa02f89a5a9",
+    "bytes" : 3586,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/bedtime-story/bedtime-story/SKILL.md",
+    "id" : "bedtime-story",
+    "blob" : "ceb84ec521161fc9ef62877ae8691130dc4b073c",
+    "bytes" : 5492,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/chrome-automation/chrome-automation/SKILL.md",
+    "id" : "chrome-automation",
+    "blob" : "abd89bc3bb5e3b971ef17492f21b46c642ccecba",
+    "bytes" : 21503,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/content-creation-publisher/SKILL.md",
+    "id" : "content-creation-publisher",
+    "blob" : "328ac3e8a0481516293eb72d715acce76e8710e7",
+    "bytes" : 10758,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/content-creation-publisher/article-illustrator/SKILL.md",
+    "id" : "article-illustrator",
+    "blob" : "28cc493001bd668fbfb86488e2972fa4a6ad97c5",
+    "bytes" : 4973,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/content-creation-publisher/baoyu-format-markdown/SKILL.md",
+    "id" : "baoyu-format-markdown",
+    "blob" : "98b834c8af218ab278a2b66212a371d2cb2e617e",
+    "bytes" : 11689,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/content-creation-publisher/baoyu-post-to-wechat/SKILL.md",
+    "id" : "baoyu-post-to-wechat",
+    "blob" : "887b3e3401a716030854bb6894a547377466226d",
+    "bytes" : 14297,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/content-creation-publisher/baoyu-post-to-x/SKILL.md",
+    "id" : "baoyu-post-to-x",
+    "blob" : "2d28a46b15cc12e8f3e54429d2ca0474ef18b13a",
+    "bytes" : 6977,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/content-creation-publisher/baoyu-url-to-markdown/SKILL.md",
+    "id" : "baoyu-url-to-markdown",
+    "blob" : "80035275b16466dc776e4618b80dae509a49882d",
+    "bytes" : 5889,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/content-research-writer/SKILL.md",
+    "id" : "content-research-writer",
+    "blob" : "3fab61dea2dd7d9c9a6ced90b528a3cd371e7004",
+    "bytes" : 14280,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/convert-documents-to-markdown/convert-documents-to-markdown/SKILL.md",
+    "id" : "convert-documents-to-markdown",
+    "blob" : "5ee84694bbb11945b63301e751f5a801baeae61c",
+    "bytes" : 1831,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/cy-carousel-skill/cy-carousel-skill/SKILL.md",
+    "id" : "cy-carousel",
+    "blob" : "5d3b501ea3dd4553faac10b7c0fcdc2b0dcd001a",
+    "bytes" : 9969,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/data-flow-skill/data-flow-skill/SKILL.md",
+    "id" : "data-flow-skill",
+    "blob" : "674c37e5b0271ffa9801c77772a8a380db916ffd",
+    "bytes" : 7893,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/data-storytelling/data-storytelling/SKILL.md",
+    "id" : "data-storytelling",
+    "blob" : "0b45c752c2ead478a0cbfe3317bf951b20604cc5",
+    "bytes" : 12568,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/diagram-design/skills/diagram-design/SKILL.md",
+    "id" : "diagram-design",
+    "blob" : "e6162989c378e596983548acb0ba4299c3ba475a",
+    "bytes" : 30798,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/digital-avatar-shopping-video/digital-avatar-shopping-video/SKILL.md",
+    "id" : "digital-avatar-shopping-video",
+    "blob" : "1605e4513471440c8bf7bf79adf5577e728397bb",
+    "bytes" : 19516,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/dream-video-prompt-generator/dream-video-prompt-generator/SKILL.md",
+    "id" : "dream-video-prompt-generator",
+    "blob" : "68da04e410dde75158b160051b32e7ba1474c71b",
+    "bytes" : 12942,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/ecommerce-copywriter/ecommerce-copywriter/SKILL.md",
+    "id" : "ecommerce-copywriter",
+    "blob" : "a89c238081b365af40d345e0d4f5c68be4768eef",
+    "bytes" : 11266,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/ecommerce-full-pipeline/ecommerce-full-pipeline/SKILL.md",
+    "id" : "ecommerce-full-pipeline",
+    "blob" : "4b4baa0c20ccbd2a28bbcdabc6ac1f9fe435eee2",
+    "bytes" : 9113,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/ecommerce-video-marketing/ecommerce-video-marketing/SKILL.md",
+    "id" : "ecommerce-video-marketing",
+    "blob" : "a6b9dac54624a9ee94696d459962da5e59d36bf6",
+    "bytes" : 16476,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/email-concierge/SKILL.md",
+    "id" : "email-concierge",
+    "blob" : "12cc3752e945d17956e700515b6f89ff0b8cd742",
+    "bytes" : 13709,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/expert-prompt-migrator/SKILL.md",
+    "id" : "expert-prompt-migrator",
+    "blob" : "b9a2b4fc803c72b237bec62914d736139ca9283f",
+    "bytes" : 4647,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/frontend-design/frontend-design/SKILL.md",
+    "id" : "frontend-design",
+    "blob" : "f92eddf83d1ded2eedb098fca091fa6a73bc17e8",
+    "bytes" : 4543,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/gpt-image-2-prompt-engine/SKILL.md",
+    "id" : "gpt-image-2-prompt-engine",
+    "blob" : "77982032b2eba98fa34f17db3922fae0d27ebfdb",
+    "bytes" : 9345,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/hairline/hairline/SKILL.md",
+    "id" : "hairline",
+    "blob" : "51b522fd7569992f3fc6bf637a970c557525a37d",
+    "bytes" : 1240,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/hairline/hairline/skills/hairline-adopt/SKILL.md",
+    "id" : "hairline-adopt",
+    "blob" : "54d2e891c62d8a2dcaa0110e36e1fbe75bd98914",
+    "bytes" : 1747,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/hairline/hairline/skills/hairline-create/SKILL.md",
+    "id" : "hairline-create",
+    "blob" : "7145c4e3033b3fb6dec519fed480d2e894af0036",
+    "bytes" : 7217,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/SKILL.md",
+    "id" : "handdraw-style-prompter",
+    "blob" : "b15e4d190f6f74cb6d43352a4c55198106d8261a",
+    "bytes" : 36634,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/article-cover-designer/SKILL.md",
+    "id" : "article-cover-designer",
+    "blob" : "67aadf2550df5623d010fcc212e40eb112f24e31",
+    "bytes" : 8842,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/article-illustration-planner/SKILL.md",
+    "id" : "article-illustration-planner",
+    "blob" : "4696c93458c21ad5ff96219574fb4f01436571e2",
+    "bytes" : 16476,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/community-share/SKILL.md",
+    "id" : "community-share",
+    "blob" : "5e588e84d42d054b749f7044eaede4215088e307",
+    "bytes" : 11796,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/couple-photo-orchestrator/SKILL.md",
+    "id" : "couple-photo-orchestrator",
+    "blob" : "c6c663c6445ce5351a935858300650c5550bf956",
+    "bytes" : 30297,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/couple-photo-orchestrator/skills/hairstyle/SKILL.md",
+    "id" : "editorial-hairstylist",
+    "blob" : "713268f36855a130548446265b60d781deef393e",
+    "bytes" : 2530,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/couple-photo-orchestrator/skills/huanzhuang/SKILL.md",
+    "id" : "couple-photo-wardrobe-board",
+    "blob" : "605d866947464a1fe97f1b44c59592bfc9cb61aa",
+    "bytes" : 5075,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/couple-photo-orchestrator/skills/kefu/SKILL.md",
+    "id" : "couple-photo-requirements-planner",
+    "blob" : "0bf8b67e2d99ac5b2d7ae35006dcb5130c0a7076",
+    "bytes" : 32431,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/couple-photo-orchestrator/skills/makeup/SKILL.md",
+    "id" : "editorial-makeup-artist",
+    "blob" : "e82ce4b95fa02cb7e1a553948b1809e49ba73741",
+    "bytes" : 2839,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/couple-photo-orchestrator/skills/meihua/SKILL.md",
+    "id" : "reference-beauty-prep",
+    "blob" : "caa4ef1a1b7bd747a0ea11c9f455a702c7099bb7",
+    "bytes" : 5375,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/couple-photo-orchestrator/skills/paishe/SKILL.md",
+    "id" : "couple-photo-shooting-planner",
+    "blob" : "03ecde494e36accb9a6680bd4cd68b08a5127252",
+    "bytes" : 13491,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/couple-photo-orchestrator/skills/zongkong/SKILL.md",
+    "id" : "couple-photo-orchestrator",
+    "blob" : "4d53405e2a243034dd12d7dc081e4174611b3728",
+    "bytes" : 28352,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/custom-asset-manager/SKILL.md",
+    "id" : "custom-asset-manager",
+    "blob" : "e6c257d9843fde7c4001b70729428d36c187513b",
+    "bytes" : 5745,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/handdraw-style-prompter/SKILL.md",
+    "id" : "handraw-skill",
+    "blob" : "2f52c580de0beadbb622696f98baac698172d0f0",
+    "bytes" : 27698,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/ip-designer/SKILL.md",
+    "id" : "ip-designer",
+    "blob" : "521243abd5728613741a7a406e613e522016c17f",
+    "bytes" : 9570,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/layout-library-importer/SKILL.md",
+    "id" : "layout-library-importer",
+    "blob" : "11d3a2c37565f52a909db053079830ddbc80d924",
+    "bytes" : 6293,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/personal-library/SKILL.md",
+    "id" : "handraw-personal-library",
+    "blob" : "6a66b492c72937a7cc423f2f225d569d6bceb0cc",
+    "bytes" : 3142,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/poster-prompt-generator/SKILL.md",
+    "id" : "poster-prompt-generator",
+    "blob" : "9f09cc5642a7499218976ce449ef5c2207fafc3c",
+    "bytes" : 6170,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/release-illustration-planner/SKILL.md",
+    "id" : "release-illustration-planner",
+    "blob" : "8f671a16081edd1f3877659f37df7c0a7386b9b1",
+    "bytes" : 12142,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/style-business-analyzer/SKILL.md",
+    "id" : "style-business-analyzer",
+    "blob" : "04f25caaff5d80b1b4d4246d47c9161507c4dc88",
+    "bytes" : 7616,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/style-fusion-prompter/SKILL.md",
+    "id" : "style-fusion-prompter",
+    "blob" : "6407f02373c29cdf6b49726e8b88806745afcbd3",
+    "bytes" : 16506,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/style-library-importer/SKILL.md",
+    "id" : "style-library-importer",
+    "blob" : "4190cfc1c18eae01dfb4d1412150339e8d7b726d",
+    "bytes" : 5140,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/handraw-style/handraw-style/skills/tweet-style-importer/SKILL.md",
+    "id" : "tweet-style-importer",
+    "blob" : "2784a5159f3a6c9c524b3ad84a51831273f319e9",
+    "bytes" : 5949,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/historical-interview-scripts/historical-interview-scripts/SKILL.md",
+    "id" : "historical-interview-scripts",
+    "blob" : "6cc5811a424424567b021e6694dc191251f818e2",
+    "bytes" : 14206,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/historical-science-video-prod/historical-science-video-prod/SKILL.md",
+    "id" : "historical-science-video-prod",
+    "blob" : "1e6b74c6d2e5fcce293c70aae893b64bcde933f8",
+    "bytes" : 3388,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/icon-generator/SKILL.md",
+    "id" : "icon-generator",
+    "blob" : "1ab498018f888c14985f8de4acee7407be50f0bb",
+    "bytes" : 859,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/img2threejs/img2threejs/SKILL.md",
+    "id" : "img2threejs",
+    "blob" : "42f53661aae998a5d5fe337d3bd2bb5ba44cb651",
+    "bytes" : 31501,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/infinitetalk-shopping-avatar/infinitetalk-shopping-avatar/SKILL.md",
+    "id" : "infinitetalk-shopping-avatar",
+    "blob" : "68e0ddded03834bd15676a612e7572734c58ac03",
+    "bytes" : 9159,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/infinitetalk/SKILL.md",
+    "id" : "infinitetalk",
+    "blob" : "efdd43a574d08daaf1391ee3baf552676576a793",
+    "bytes" : 5638,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/infinitetalk/infinitetalk/SKILL.md",
+    "id" : "infinitetalk",
+    "blob" : "b3098fc44d5469713e77f703c8c4b93580042938",
+    "bytes" : 5641,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/intelligent-content-system/SKILL.md",
+    "id" : "intelligent-content-system",
+    "blob" : "c7af6c06e735ac7b7f754f1907a1c76627ebe618",
+    "bytes" : 16429,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/ip-as-logo/ip-as-logo/SKILL.md",
+    "id" : "ip-as-logo",
+    "blob" : "391a7dc3214a34a4bc2c5e5c77ba40cef5709c19",
+    "bytes" : 17157,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/jack-scroll-3d-sites/jack-scroll-3d-sites/SKILL.md",
+    "id" : "jack-scroll-3d-sites",
+    "blob" : "eb31cbee8ebce338e06bc1ca6a21049ce5cb99a8",
+    "bytes" : 3956,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/kb-to-mpt/SKILL.md",
+    "id" : "kb-to-mpt",
+    "blob" : "c00d98a8121a14c42401800a6bf42551dba33c44",
+    "bytes" : 4534,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/ledger-tasks-yylo/SKILL.md",
+    "id" : "ledger-tasks-yylo",
+    "blob" : "3f67b02d0637d217e346b21664142d13706ee9e4",
+    "bytes" : 2892,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/legal-assistant-skills-main/contract-review/SKILL.md",
+    "id" : "contract-review",
+    "blob" : "9cf2118aacb8b87ed575c1ff081f6d8f44112f6d",
+    "bytes" : 5513,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/legal-assistant-skills-main/law-to-markdown/SKILL.md",
+    "id" : "law-to-markdown",
+    "blob" : "ca8acc188d45bcf18cdba3b057d5ebfc83c55609",
+    "bytes" : 4344,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/lemo-opuscar/lemo-opuscar/SKILL.md",
+    "id" : "lemo-opuscar",
+    "blob" : "89b1a84f849cfbbb872696d767f917273d9a5b83",
+    "bytes" : 3452,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/machine-skill/machine-skill/SKILL.md",
+    "id" : "machine",
+    "blob" : "8adcd41a39d9c598aa2389a7347dab4804a467c2",
+    "bytes" : 14555,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/media-processor/media-processor/SKILL.md",
+    "id" : "media-processor",
+    "blob" : "ded5dd2f8bda54b1f2ae6498600441ccddc3d3b9",
+    "bytes" : 4919,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/moltbook/SKILL.md",
+    "id" : "moltbook",
+    "blob" : "fb41894be91fb96e6a0163c0e16f3b6c90e0a162",
+    "bytes" : 22589,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/multi-agent-meeting/multi-agent-meeting/SKILL.md",
+    "id" : "multi-agent-meeting",
+    "blob" : "161fb62f4a12a884b88fe45866633d902b624f36",
+    "bytes" : 4733,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/nanobanana-ppt-visualizer/nanobanana-ppt-visualizer/SKILL.md",
+    "id" : "nanobanana-ppt-visualizer",
+    "blob" : "496be58330082188db366b58c6b322d6be88cc74",
+    "bytes" : 8269,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/native-subtitle-quote-image/native-subtitle-quote-image/SKILL.md",
+    "id" : "native-subtitle-quote-image",
+    "blob" : "945bcf59d4dc84344766491cba6dce0074ee89aa",
+    "bytes" : 22923,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/native-subtitle-quote-image/native-subtitle-quote-image/skills/native-subtitle-quote-image/SKILL.md",
+    "id" : "native-subtitle-quote-image",
+    "blob" : "945bcf59d4dc84344766491cba6dce0074ee89aa",
+    "bytes" : 22923,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/obsidian-skills-integrated/SKILL.md",
+    "id" : "obsidian-skills-integrated",
+    "blob" : "83556b088c4690b95c1e9ded485127e6772fc31a",
+    "bytes" : 9009,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/obsidian-skills-integrated/json-canvas/SKILL.md",
+    "id" : "json-canvas",
+    "blob" : "e244719d87a39db60f903da77b0605f55559975f",
+    "bytes" : 14480,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/obsidian-skills-integrated/obsidian-bases/SKILL.md",
+    "id" : "obsidian-bases",
+    "blob" : "3d2a492d82ea4d0f27096e787951e5edd94bd29a",
+    "bytes" : 17941,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/obsidian-skills-integrated/obsidian-markdown/SKILL.md",
+    "id" : "obsidian-markdown",
+    "blob" : "3652ab843c07b0749d211800dbb999ad24fb937a",
+    "bytes" : 10816,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/ontoly-software-graph/SKILL.md",
+    "id" : "ontoly-software-graph",
+    "blob" : "5a712f46d971d6a862e8652227ec4f83c3499d5c",
+    "bytes" : 3204,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/paper-analysis-assistant/paper-analysis-assistant/SKILL.md",
+    "id" : "paper-analysis-assistant",
+    "blob" : "d37cb8307352734ca9fc7cc12119bee416fa778f",
+    "bytes" : 5840,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/pdf-processing-pro/pdf-processing-pro/SKILL.md",
+    "id" : "pdf-processing-pro",
+    "blob" : "77346955e065e7d627f080cf9621b9edefa829e8",
+    "bytes" : 7245,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/pet-commerce-creator/pet-commerce-creator/SKILL.md",
+    "id" : "pet-commerce-creator",
+    "blob" : "bd543646b9803fde8c89c453390d07fe4e555b15",
+    "bytes" : 9479,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/poetry-music-visual/poetry-music-visual/SKILL.md",
+    "id" : "poetry-music-visual",
+    "blob" : "706a85e9c4dfa4f1a0fbbed5c5c22d8ca811b68e",
+    "bytes" : 7654,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/pop-up-book-illustration/pop-up-book-illustration/SKILL.md",
+    "id" : "pop-up-book-illustration",
+    "blob" : "80f2d28aa77d75611e8315995e913555c3fa15e9",
+    "bytes" : 4849,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/ppt-generator/ppt-generator/SKILL.md",
+    "id" : "ppt-generator",
+    "blob" : "8d6da1b0db4fff00984dc324b906a9ba363fd253",
+    "bytes" : 12584,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/ppt-roadshow-generator/ppt-roadshow-generator/SKILL.md",
+    "id" : "ppt-roadshow-generator",
+    "blob" : "08b3f1e106cb90b1c7f23222026e8afc5a215020",
+    "bytes" : 9938,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/pptx-generator/pptx-generator/SKILL.md",
+    "id" : "pptx-generator",
+    "blob" : "a7f38ea428fc7358f1567075ba57ca3f7cb1c0c0",
+    "bytes" : 8450,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/product-manager-toolkit/product-manager-toolkit/SKILL.md",
+    "id" : "product-manager-toolkit",
+    "blob" : "4906e7cf7d2e6b62acc690cf9ca6a3061b4b6604",
+    "bytes" : 15562,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/product-marketing-copywriter/product-marketing-copywriter/SKILL.md",
+    "id" : "product-marketing-copywriter",
+    "blob" : "11083bca91c9ae2ea3c336a3db6b5e79f21a404f",
+    "bytes" : 19260,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/product-video-creator/product-video-creator/SKILL.md",
+    "id" : "product-video-creator",
+    "blob" : "8bdd834abbca04691b2ffd235b81bcee5ffc7302",
+    "bytes" : 9118,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/qiaomu-x-article-publisher/SKILL.md",
+    "id" : "x-article-publisher",
+    "blob" : "d77d94a63ee804fcfc718148d8d51b10908d16c2",
+    "bytes" : 7761,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/qiaomu-x-article-publisher/qiaomu-x-article-publisher-github/SKILL.md",
+    "id" : "x-article-publisher",
+    "blob" : "8f1c800cbbadc736cabf2d9af8dd39ca4a8a18fa",
+    "bytes" : 7698,
+    "outcome" : "CHOOSE_SOURCE",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : true
+  }, {
+    "path" : "skills/qwen3-asr-assistant/qwen3-asr-assistant/SKILL.md",
+    "id" : "qwen3-asr-assistant",
+    "blob" : "8b5661d3e60a84c8e4e4fd1a69c87b3360bc0a45",
+    "bytes" : 7784,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/qwen3-tts-local/qwen3-tts-local/SKILL.md",
+    "id" : "qwen3-tts-local",
+    "blob" : "155f98b2e51ece40311b58a899a5aba1bbac4a7c",
+    "bytes" : 4101,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/remotion-video-enhancer/remotion-video-enhancer/SKILL.md",
+    "id" : "remotion-video-enhancer",
+    "blob" : "2d8182ed523d5102d852efebcbf1b82638251b9e",
+    "bytes" : 12752,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/scrollytelling-web/scrollytelling-web/SKILL.md",
+    "id" : "scrollytelling-web",
+    "blob" : "aaf97b8488a949e49e5b6530198694fd7e0967c8",
+    "bytes" : 8779,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/skill-auditor/SKILL.md",
+    "id" : "skill-auditor",
+    "blob" : "9a11a24510e33680f13a9b40c550d1060feb3584",
+    "bytes" : 3900,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/srt-whiteboard-animation/SKILL.md",
+    "id" : "srt-whiteboard-animation",
+    "blob" : "10d2eff6cb00d9770a670448f6cc00299a5ea2fc",
+    "bytes" : 14094,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/stock-analysis/stock-analysis/SKILL.md",
+    "id" : "stock-analysis",
+    "blob" : "791a317c8e7e835200cde873fab77db3a2748569",
+    "bytes" : 5180,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/tailored-resume-generator/tailored-resume-generator/SKILL.md",
+    "id" : "tailored-resume-generator",
+    "blob" : "69f7770443cea5468568e22a0ced924fe8f00e8d",
+    "bytes" : 12717,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : false,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/three-body-video-creator/three-body-video-creator/SKILL.md",
+    "id" : "three-body-video-creator",
+    "blob" : "0b867a45b74662bb7c82ecce1b850c97daa1be3c",
+    "bytes" : 10652,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/threejs-scroll-worlds/threejs-scroll-worlds/SKILL.md",
+    "id" : "threejs-scroll-worlds",
+    "blob" : "1c995771450119a274d488fdd6c79f56eb07cc55",
+    "bytes" : 18836,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/tts-voice-synthesis/SKILL.md",
+    "id" : "tts-voice-synthesis",
+    "blob" : "d1312e0901736336f297da011c6079631b476d98",
+    "bytes" : 5276,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/video-creation-collaborator/video-creation-collaborator/SKILL.md",
+    "id" : "video-creation-collaborator",
+    "blob" : "332720cfe8b7fb91fb87dbd8de714eb73fe9d553",
+    "bytes" : 18440,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/video-creation-pro/video-creation-pro/SKILL.md",
+    "id" : "video-creation-pro",
+    "blob" : "6034f6a427cfbeccc9183d02198970884b4ba3ce",
+    "bytes" : 22514,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/video-creation-suite/video-creation-suite/SKILL.md",
+    "id" : "video-creation-suite",
+    "blob" : "299ee3577f119c58bc4b5271cefc9a1588daf435",
+    "bytes" : 11890,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/video-frame-extractor/video-frame-extractor/SKILL.md",
+    "id" : "video-frame-extractor",
+    "blob" : "cc60121bffc485a1b2205b4a14a4b47c5940dd8b",
+    "bytes" : 7156,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/video-recreation/video-recreation/SKILL.md",
+    "id" : "video-recreation",
+    "blob" : "2308710dbbfca391e9329934dd6c3af619ecff6f",
+    "bytes" : 12651,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/video-transcript-downloader/video-transcript-downloader/SKILL.md",
+    "id" : "video-transcript-downloader",
+    "blob" : "44ced956e44c536ff5619d1e356268134762e24f",
+    "bytes" : 2327,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/viral-video-copywriting/viral-video-copywriting/SKILL.md",
+    "id" : "viral-video-copywriting",
+    "blob" : "30dd29c50fb6d8d3b0efc0d1df94714714ccf04e",
+    "bytes" : 11765,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/voltagent-awesome-design-md/voltagent-awesome-design-md/SKILL.md",
+    "id" : "voltagent-awesome-design-md",
+    "blob" : "00fda431ab53f87b2e1ac5fbfb64a08643252b69",
+    "bytes" : 2920,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/web-design-analyzer/web-design-analyzer/SKILL.md",
+    "id" : "web-design-analyzer",
+    "blob" : "b8b2021114f1d9f1cb11d785995469a2208bdef9",
+    "bytes" : 4841,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/web-to-app/web-to-app/SKILL.md",
+    "id" : "web-to-app",
+    "blob" : "685ad3e41ca9b7409df902538a651207121eb64a",
+    "bytes" : 5159,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/wechat-hotspot-publisher/wechat-hotspot-publisher/SKILL.md",
+    "id" : "wechat-hotspot-publisher",
+    "blob" : "18144f799e0b76c76c337d10ace47bbf0556ef1f",
+    "bytes" : 13850,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/wechatsync-publisher/wechatsync-publisher/SKILL.md",
+    "id" : "wechatsync-publisher",
+    "blob" : "ed5fc0dcadbea9e9f2f588c60536b39c2016dbf0",
+    "bytes" : 13329,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  }, {
+    "path" : "skills/xiaohongshu-makeup/xiaohongshu-makeup/SKILL.md",
+    "id" : "xiaohongshu-makeup",
+    "blob" : "2e3f8a780741c7097dbbca3ab810e23a2cc4a4e3",
+    "bytes" : 7574,
+    "outcome" : "DRAFT",
+    "otherFilesBelow" : true,
+    "nestedUnderAnotherSkill" : false
+  } ]
+}

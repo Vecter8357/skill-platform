@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>Skill Platform · Git 导入与使用场景原型</title>
+<style>body{margin:0;background:#f5f6f1} html{color-scheme:light dark}</style>
+</head>
+<body>
+<div id="skill-proto" class="sp">
+  <aside class="sp-side">
+    <div class="sp-brand"><b>S</b><div>Skill Platform<small>管理台</small></div></div>
+    <nav aria-label="管理台导航"></nav>
+    <div class="sp-foot"><strong><i></i> 本地交互原型</strong><span>仅使用示例数据，刷新后重置</span></div>
+  </aside>
+  <main class="sp-main">
+    <div class="sp-head"></div>
+    <div class="sp-status" role="status" hidden></div>
+    <div class="sp-body"></div>
+  </main>
+</div>
+<style>
+.sp {
+  --bg:#f6f7f3; --paper:#fff; --ink:#1e2b24; --sub:#626f65; --line:#dce2d9; --soft:#f1f4ee;
+  --pine:#315d43; --hover:#254e37; --pale:#e9f3e8; --good:#2c6642; --amber:#85570e; --sand:#faf1db;
+  --red:#994235; --rose:#fbeeea; --lav:#f0effa; --violet:#665398; --shade:0 2px 5px #23372105;
+  color-scheme:light; display:grid; grid-template-columns:206px minmax(0,1fr); min-height:100vh;
+  font:14px/1.55 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  background:var(--bg);color:var(--ink);text-align:left;overflow-wrap:anywhere;
+}
+@media(prefers-color-scheme:dark){
+  .sp{--bg:#171e19;--paper:#222b25;--ink:#edf3ed;--sub:#adbfb0;--line:#3a473d;--soft:#2a352c;
+    --pine:#a7d5b1;--hover:#c0e7c5;--pale:#263e30;--good:#abd9b7;--amber:#efc87f;--sand:#3e3424;
+    --red:#f2afa4;--rose:#442e2b;--lav:#342f44;--violet:#c9bcf6;color-scheme:dark}
+}
+.sp *{box-sizing:border-box;min-width:0}
+.sp :is(h1,h2,h3,p,pre,ol,ul){margin:0}
+.sp [hidden]{display:none!important}
+.sp :is(button,input,select,textarea){font:inherit;color:inherit;line-height:1.5;letter-spacing:normal}
+.sp button{display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;font-size:13px;font-weight:500;
+  border:1px solid var(--line);background:var(--paper);padding:8px 13px;border-radius:8px;min-height:36px;transition:background .16s}
+.sp button:hover:not(:disabled){background:var(--soft);border-color:var(--sub)}
+.sp button:disabled{cursor:not-allowed;opacity:.52}
+.sp button.main-action{background:var(--pine);border-color:var(--pine);color:var(--paper);font-weight:600}
+.sp button.main-action:hover:not(:disabled){background:var(--hover);border-color:var(--hover)}
+.sp button.flat{border-color:transparent;background:transparent;color:var(--pine);padding:5px 8px;min-height:30px}
+.sp button.danger{color:var(--red)}
+.sp button.chip{padding:4px 9px;font-size:12px;min-height:28px;border-radius:6px;color:var(--sub);font-weight:400}
+.sp :is(button,input,select,textarea,summary):focus-visible{outline:3px solid #87ad78;outline-offset:3px}
+.sp :is(input:not([type=checkbox]),select,textarea){width:100%;background:var(--paper);color:var(--ink);padding:9px 11px;border:1px solid var(--line);border-radius:8px;min-height:40px;font-size:14px}
+.sp textarea{resize:vertical;min-height:84px;display:block}
+.sp input[type=checkbox]{accent-color:var(--pine);width:16px;height:16px;cursor:pointer;flex:none;margin:0}
+.sp input.toggle{appearance:none;position:relative;width:34px;height:20px;padding:0;border-radius:40px;background:var(--sub)}
+.sp input.toggle:checked{background:var(--pine)}
+.sp input.toggle:before{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;background:var(--paper);border-radius:50%}
+.sp input.toggle:checked:before{left:17px}
+.sp label{display:grid;gap:6px;font-size:13px;font-weight:550}
+.sp .check{display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400}
+.sp .toggleline{justify-content:space-between;font-weight:500}
+.sp .sp-side{background:#212f27;color:#dce7da;padding:30px 16px 22px;display:flex;flex-direction:column;gap:36px}
+.sp .sp-brand{display:flex;gap:10px;align-items:center;font-size:17px;line-height:1.3;color:#f8fcf7;font-weight:650;padding-left:8px}
+.sp .sp-brand b{display:grid;place-items:center;color:#29442b;background:#d6e7b6;font-size:22px;border-radius:11px;width:38px;height:38px;flex:none}
+.sp .sp-brand small{display:block;margin-top:3px;font-size:12px;font-weight:400;color:#b5c5b7}
+.sp nav{display:grid;gap:5px}
+.sp nav small{color:#a5baa8;font-size:12px;margin:18px 0 4px 12px}
+.sp nav small:first-child{margin-top:0}
+.sp nav button{justify-content:flex-start;gap:12px;color:#cbd9ce;background:transparent;border:0;font-size:14px;padding:11px 13px;text-align:left}
+.sp nav button:hover:not(:disabled){background:#314539;color:#fff}
+.sp nav button[aria-current]{color:#f1f7ec;background:#3b5241;box-shadow:inset 3px 0 #c5dc9e}
+.sp .sp-foot{margin-top:auto;display:grid;gap:6px;font-size:12px;color:#bbc9bc;border-top:1px solid #3c4d42;padding:18px 7px 0}
+.sp .sp-foot strong{color:#edf5e4;font-size:13px;display:flex;align-items:center;gap:8px}
+.sp .sp-foot i{width:7px;height:7px;border-radius:50%;background:#c5dc9e}
+.sp .sp-main{padding:30px clamp(20px,3.3vw,55px) 42px;max-width:1370px;width:100%;margin-inline:auto}
+.sp .sp-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 22px}
+.sp h1{font-size:clamp(23px,2.2vw,30px);line-height:1.3;font-weight:670;letter-spacing:-.02em}
+.sp h2{font-size:17px;line-height:1.4;font-weight:635}
+.sp h3{font-size:15px;font-weight:620}
+.sp small,.sp .muted{color:var(--sub);font-size:12px;font-weight:400}
+.sp .sub{font-size:13px;color:var(--sub);font-weight:400}
+.sp .row,.sp .between,.sp .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sp .between,.sp .bar{justify-content:space-between}
+.sp .row.tight{gap:6px}
+.sp .bar{border-top:1px solid var(--line);padding-top:16px;margin-top:2px}
+.sp .stack,.sp .compact{display:grid;align-content:start;gap:18px}
+.sp .compact{gap:9px}
+.sp .split,.sp .pair{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:18px;align-items:start}
+.sp .pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.sp .panel{background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shade);padding:clamp(16px,1.65vw,26px)}
+.sp .shade{border-radius:10px;background:var(--soft);padding:14px}
+.sp .ic{display:inline-block;flex:none;width:17px;height:17px;vertical-align:middle}
+.sp .badge,.sp .mark{display:inline-flex;align-items:center;gap:5px;border-radius:6px;background:var(--soft);color:var(--sub);font-size:12px;font-weight:500;padding:4px 9px}
+.sp .badge{white-space:nowrap}
+.sp .mark{justify-content:center;width:35px;height:35px;padding:0;flex:none;border-radius:10px}
+.sp .mark .ic{width:19px;height:19px}
+.sp .ok{--tone:var(--good);--bg-tone:var(--pale)}
+.sp .warn{--tone:var(--amber);--bg-tone:var(--sand)}
+.sp .bad{--tone:var(--red);--bg-tone:var(--rose)}
+.sp .alt{--tone:var(--violet);--bg-tone:var(--lav)}
+.sp :is(.badge,.mark,.notice,.result,.dot,.sp-status):is(.ok,.warn,.bad,.alt){background:var(--bg-tone);color:var(--tone)}
+.sp .sp-status,.sp .notice{border-radius:9px;padding:11px 13px;font-size:13px}
+.sp .sp-status{margin-bottom:16px}
+.sp .mono,.sp pre{font:12px/1.65 "Cascadia Code",Consolas,"Microsoft YaHei",monospace;overflow-wrap:anywhere}
+.sp pre{white-space:pre-wrap;word-break:break-word;background:var(--soft);color:var(--ink);padding:15px;border-radius:9px}
+.sp .segment{display:grid;grid-template-columns:1.2fr 1fr 1fr .82fr;gap:3px;background:var(--soft);border-radius:9px;padding:4px}
+.sp .segment button{padding:7px 3px;min-height:32px;background:transparent;border:0;font-size:13px;color:var(--sub);border-radius:6px}
+.sp .segment button[aria-pressed=true],.sp button[aria-pressed=true]{background:var(--paper);color:var(--pine);box-shadow:0 1px 4px #263a2521;font-weight:650}
+.sp .segment button[aria-pressed=true]:hover:not(:disabled){background:var(--paper)}
+.sp .input-pair{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}
+.sp .input-pair>.check{min-height:40px}
+.sp .tabs{display:flex;gap:8px;flex-wrap:wrap}
+.sp .tabs button[aria-pressed=true]{background:var(--pale);border-color:var(--pine);box-shadow:none}
+.sp details summary{color:var(--pine);font-weight:550;font-size:13px;cursor:pointer}
+.sp details[open]>summary{margin-bottom:10px}
+.sp .preview{border-left:3px solid var(--pine);padding:2px 0 2px 13px}
+.sp .preview p{font-size:13px;white-space:pre-wrap}
+.sp .result{display:grid;gap:5px;padding:15px;border-radius:10px}
+.sp .result b{font-weight:650;font-size:16px}
+.sp .result p{font-size:13px}
+.sp .trace{list-style:none;display:grid;gap:0;padding:0}
+.sp .trace li{position:relative;display:flex;gap:11px;padding:0 0 15px}
+.sp .trace li:last-child{padding-bottom:0}
+.sp .trace li:not(:last-child):before{content:"";position:absolute;left:11px;top:23px;bottom:0;border-left:1px solid var(--line)}
+.sp .trace strong{font-size:13px;font-weight:600}
+.sp .trace p{margin-top:2px}
+.sp .dot{display:inline-grid;place-items:center;flex:none;border-radius:50%;width:23px;height:23px;font-size:12px;font-weight:600;background:var(--soft);color:var(--sub)}
+.sp .dot .ic{width:14px;height:14px}
+.sp .stages{display:flex;align-items:center;list-style:none;padding:0;font-size:13px;color:var(--sub);gap:12px}
+.sp .stages li{display:flex;align-items:center;gap:8px;flex:1}
+.sp .stages li:last-child{flex:0 0 auto}
+.sp .stages li:not(:last-child):after{content:"";height:1px;flex:auto;background:var(--line)}
+.sp .stages li[aria-current]{font-weight:600;color:var(--pine)}
+.sp .stages li[aria-current] .dot{color:var(--paper);background:var(--pine)}
+.sp .list{display:grid;gap:0}
+.sp .record{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,.75fr) auto;align-items:center;gap:14px;padding:17px 0;border-top:1px solid var(--line)}
+.sp .record:first-child{border-top:0;padding-top:2px}
+.sp .record:last-child{padding-bottom:3px}
+.sp .entry{display:flex;align-items:center;padding:14px 0;border-bottom:1px solid var(--line);gap:12px}
+.sp .entry:last-child{border-bottom:none}
+.sp .grow{flex:1}
+.sp .entry label{gap:4px}
+.sp .tally{font-weight:650;font-size:32px;line-height:1.3;letter-spacing:-.02em;color:var(--pine);white-space:nowrap}
+.sp .score{display:flex;gap:4px;max-width:200px}
+.sp .score i{flex:1;background:var(--line);height:6px;border-radius:3px}
+.sp .score i.fill{background:var(--tone)}
+.sp .flow .trace li{padding-bottom:22px}
+.sp .flow .trace li:last-child{padding-bottom:0}
+.sp .flow .trace strong{font-size:14px}
+.sp .flow .trace p{font-size:13px}
+.sp .flow .trace .warn{color:var(--tone)}
+@media(max-width:1150px){
+  .sp{grid-template-columns:174px minmax(0,1fr)}
+  .sp .sp-side{padding:24px 11px}
+  .sp .sp-main{padding:25px 22px}
+  .sp .sp-brand{font-size:15px;gap:7px;padding-left:3px}
+  .sp .sp-brand b{width:32px;height:32px}
+  .sp .split{gap:14px}
+}
+@media(max-width:960px){
+  .sp{display:block}
+  .sp .sp-side{padding:14px 18px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .sp .sp-brand small,.sp nav small,.sp .sp-foot span{display:none}
+  .sp .sp-foot{margin:0;padding:0;border:0;display:flex}
+  .sp nav{display:flex;flex-wrap:wrap;gap:4px}
+  .sp nav button{font-size:13px;padding:8px;gap:6px}
+  .sp .sp-main{padding:22px 18px}
+}
+@media(max-width:780px){
+  .sp nav{order:3;width:100%}
+  .sp .split{grid-template-columns:minmax(0,1fr)}
+  .sp .sp-head{margin-bottom:16px}
+  .sp .record{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:9px}
+  .sp .record>:nth-child(even){justify-self:end}
+  .sp .sp-main{padding:20px 14px}
+  .sp .stages li{flex-direction:column;justify-content:start;font-size:12px;gap:5px;flex:1!important;text-align:center}
+  .sp .stages li:not(:last-child):after{display:none}
+}
+@media(max-width:520px){
+  .sp .sp-side{padding:12px}
+  .sp nav{justify-content:space-between;gap:2px}
+  .sp nav button{font-size:12px;padding:7px 5px}
+  .sp nav button .ic{display:none}
+  .sp .sp-main{padding:16px 10px}
+  .sp .panel{padding:15px}
+  .sp .pair{grid-template-columns:minmax(0,1fr)}
+  .sp .segment{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sp .stages{gap:3px}
+  .sp .record{grid-template-columns:minmax(0,1fr)}
+  .sp .record>:nth-child(even){justify-self:start}
+  .sp .row,.sp .between{gap:7px}
+  .sp .entry{align-items:flex-start;flex-wrap:wrap}
+  .sp .entry .grow{min-width:65%}
+  .sp h1{font-size:22px}
+  .sp .sp-foot strong{font-size:12px}
+  .sp .check{min-height:32px}
+  .sp button{min-height:40px}
+}
+</style>
+<script>
+(() => {
+'use strict';
+const app = document.getElementById('skill-proto');
+const q = s => app.querySelector(s);
+const body = q('.sp-body');
+const txt = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const copy = v => JSON.parse(JSON.stringify(v));
+const checked = b => b ? 'checked' : '';
+const selected = b => b ? 'selected' : '';
+// ICONS
+const shapes = {
+  'layers':'M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
+  'git-branch':'M6 3v11m3 3c5 0 9-3 9-8 M9 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M21 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  'flask-conical':'M8 3h8m-6 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3 M7 15h10',
+  'workflow':'M3 3h7v7H3z M14 14h7v7h-7z M6 10v4q0 4 4 4h4',
+  'chart-no-axes-column':'M5 20V10 M12 20V4 M19 20v-7',
+  'sliders-horizontal':'M3 6h5m4 0h9 M3 18h10m4 0h4 M12 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  'check':'M5 12l5 5L20 6','x':'M6 6l12 12M18 6L6 18','minus':'M5 12h14','arrow-right':'M4 12h16m-7-7 7 7-7 7',
+  'book-open':'M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',
+  'file-text':'M5 3h9l5 5v13H5z M14 3v5h5 M9 12h6m-6 4h6',
+  'shield-check':'M12 2L4 5v6q0 7 8 11 8-4 8-11V5z M8 12l3 3 5-6',
+  'refresh-cw':'M20 10A8 8 0 0 0 5 8L3 10 M3 4v6h6 M4 14a8 8 0 0 0 15 2l2-2m0 6v-6h-6'
+};
+const icon = name => `<svg aria-hidden="true" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${shapes[name]}"/></svg>`;
+// END ICONS
+function button(action,label,css='',symbol='',attr=''){
+  return `<button type="button" class="${css}" data-go="${txt(action)}" ${attr}>${symbol?icon(symbol):''}${txt(label)}</button>`;
+}
+const badge=(label,css='')=>`<span class="badge ${css}">${txt(label)}</span>`;
+const title=(symbol,label)=>`<div class="row"><span class="mark ok">${icon(symbol)}</span><h2>${txt(label)}</h2></div>`;
+const options=(items,current)=>Object.entries(items).map(([id,label])=>`<option value="${id}" ${selected(id===current)}>${txt(label)}</option>`).join('');
+const prefixMode='PROJECT_PREFIX';
+const modes={PROJECT_PREFIX:'项目名前缀',EXPLICIT_ONLY:'仅点名',ALL:'所有项目',DISABLED:'停用'};
+const repo='https://git.example.com/team/engineering-skills.git';
+const makePolicy=(scenario,mode='EXPLICIT_ONLY')=>({scenario,mode,projectNamePrefix:'mc',ignoreCase:true,allowExplicitOverride:mode===prefixMode});
+const template=(id,title,description,task,body,dependency='')=>({id,title,description,task,body,dependency,
+  source:'Git',path:'skills/'+id+'/SKILL.md',repo,ref:'main',sha:'b7a613f',version:1,policy:makePolicy(description)});
+const mc=template('mc-engineering','MC 工程规范','排查工程构建失败、依赖冲突和模块划分问题。撰写文案或翻译时跳过。','排查构建失败','1. 从首条构建错误定位失败模块。\n2. 对照依赖声明与解析版本。\n3. 记录复现条件并重新验证。');
+mc.policy=makePolicy(mc.description,prefixMode);
+mc.version=3;
+const extract=template('extract-document-fields','文档字段提取','仅从用户指定的附件提取字段，缺失值按本轮要求标记。','从附件提取字段','1. 核对来源和目标字段。\n2. 对照原文复查提取值。');
+Object.assign(extract,{source:'平台归纳',sha:'',repo:'',path:'',version:2,policy:makePolicy(extract.description,'ALL')});
+const upstream=[
+  {...copy(mc),sha:'4ec29a1',body:mc.body+'\n4. 补充构建环境与依赖树的对照记录。'},
+  template('api-review','接口变更审查','审查接口变更的兼容性和字段约束。','核对接口兼容性','对照旧版契约检查必填字段与返回值的变化。'),
+  template('release-notes','发布说明整理','根据已确认的变更记录整理面向用户的发布说明。','整理本次发布说明','按功能归类已确认的变更，并注明影响范围。'),
+  template('report-export','报表导出','按指定模板导出月度报表。','导出月度报表','按 assets/report.xlsx 的列顺序填写已确认数据。','assets/report.xlsx')
+];
+const live = {[mc.id]:mc,[extract.id]:extract};
+const drafts = {}, archive=[];
+let screen='edit', editing=[copy(mc)], index=0, fromGit=false, reviewIds=[], chosen=mc.id;
+let git={url:repo,ref:'main',dir:'skills',access:'public'}, candidates=[], picked=[];
+let trial={project:'mc-order',request:'auto',task:'match',trusted:true};
+let comparing=false;
+const cur=()=>editing[index];
+const nextVersion=id=>Math.max(live[id]?.version||0,...archive.filter(a=>a.id===id).map(a=>a.version),0)+1;
+function scope(p){
+  if(p.mode==='DISABLED')return '已停用，用户点名也不提供。';
+  if(p.mode==='EXPLICIT_ONLY')return '仅在用户本轮明确要求使用时提供。';
+  if(p.mode==='ALL')return '所有项目均可参与任务匹配。';
+  return `项目名以「${p.projectNamePrefix.trim()||'未填写'}」开头，${p.ignoreCase?'忽略':'区分'}大小写。${p.allowExplicitOverride?'明确点名可跨项目。':'明确点名也须匹配前缀。'}`;
+}
+function errorOf(p){
+  if(!p.scenario.trim())return '请填写使用场景。';
+  if(p.mode===prefixMode&&(!p.projectNamePrefix.trim()||/[\\/:]/.test(p.projectNamePrefix)))return '请输入有效的项目名前缀，不能填写路径。';
+  return '';
+}
+function info(s){
+  return `<div class="row tight sub"><span class="mono">${txt(s.id)}</span> · ${s.source==='Git'?icon('git-branch')+' '+txt(s.ref)+' · '+txt(s.sha):'平台归纳'}</div>`;
+}
+function head(page,subtitle,action=''){
+  q('.sp-head').innerHTML=`<div class="compact"><h1>${txt(page)}</h1>${subtitle}</div><div class="row tight">${action}</div>`;
+}
+function notify(text,tone='ok'){
+  const area=q('.sp-status');
+  area.hidden=!text;area.textContent=text;area.className='sp-status '+tone;
+}
+const gitAction=()=>button('git','从 Git 导入','main-action','git-branch');
+function navigation(){
+  const active=fromGit&&['edit','review'].includes(screen)||screen==='scan'?'git':(['edit','review'].includes(screen)?'list':screen);
+  const nav=(id,label,symbol)=>button(id,label,'',symbol,active===id?'aria-current="page"':'');
+  q('nav').innerHTML='<small>技能管理</small>'+nav('list','Skill 版本','layers')+nav('git','Git 导入','git-branch')+
+   nav('test','Agent 试算','flask-conical')+'<small>方案评审</small>'+nav('flow','整体流程','workflow')+nav('score','置信度','chart-no-axes-column');
+}
+function stage(n){
+  return `<ol class="stages" aria-label="导入进度">${['连接仓库','选择 Skill','使用场景','审核发布'].map((label,i)=>
+    `<li ${i===n?'aria-current="step"':''}><span class="dot ${i<n?'ok':''}">${i<n?icon('check'):i+1}</span>${label}</li>`).join('')}</ol>`;
+}
+const md=(s,raw=false)=>`---\nname: ${s.id}\ndescription: ${JSON.stringify(s.description)}\n---\n\n${raw?'':'## 使用场景\n\n'+s.policy.scenario.trim()+'\n'+scope(s.policy)+'\n\n'}# ${s.title}\n\n${s.body}`;
+function listView(){
+  const pending=Object.values(drafts),online=Object.values(live);
+  head('Skill 版本',`<p class="sub">${online.length} 个已发布版本 · ${pending.length} 份待审核草稿</p>`,gitAction());
+  function row(s,kind){
+    const actions=kind==='待审核'?button('review:'+s.id,'审核草稿','main-action')+button('draft:'+s.id,'编辑','flat'):
+      kind==='已发布'?button('edit:'+s.id,'配置场景')+button('test:'+s.id,'试算','flat')+(s.source==='Git'?button('update:'+s.id,'检查更新','flat'):''):'';
+    return `<div class="record"><div><h3>${txt(s.title)} <small>v${s.version}</small></h3>${info(s)}</div>
+      <div>${txt(s.policy.mode===prefixMode?'项目名前缀 · '+s.policy.projectNamePrefix:modes[s.policy.mode])}<p class="muted">${txt(s.policy.mode===prefixMode?(s.policy.allowExplicitOverride?'点名可跨项目':'始终检查前缀'):s.source)}</p></div>
+      <div>${badge(kind,kind==='已发布'?'ok':kind==='待审核'?'warn':'')}${s.dependency?'<p class="muted">缺少必需文件</p>':''}</div>
+      <div class="row tight">${actions}</div></div>`;
+  }
+  body.innerHTML=`<div class="stack">${pending.length?`<section class="panel stack"><h2>待审核</h2><div class="list">${pending.map(s=>row(s,'待审核')).join('')}</div></section>`:''}
+    <section class="panel stack"><h2>已发布</h2><div class="list">${online.map(s=>row(s,'已发布')).join('')}</div></section>
+    ${archive.length?`<section class="panel stack"><h2>历史记录</h2>${archive.map(a=>`<details><summary>${txt(a.title)} v${a.version} · ${txt(a.reason)}</summary><pre>${txt(md(a))}</pre></details>`).join('')}</section>`:''}</div>`;
+}
+function gitView(){
+  head('从 Git 导入','<p class="sub">使用示例仓库演练导入与更新，页面不会发起网络请求。</p>',button('list','返回版本列表'));
+  body.innerHTML=`<div class="stack">${stage(0)}<div class="split"><section class="panel stack">
+    ${title('git-branch','仓库信息')}
+    <label>Git 仓库链接<input id="sp-url" type="url" value="${txt(git.url)}" autocomplete="off" placeholder="https://git.example.com/team/repo.git"></label>
+    <div class="pair"><label>分支或标签<input id="sp-ref" maxlength="80" value="${txt(git.ref)}" placeholder="默认分支"></label>
+    <label>子目录<input id="sp-dir" maxlength="100" value="${txt(git.dir)}" placeholder="仓库根目录"></label></div>
+    <label>访问方式<select id="sp-credentials">${options({public:'公开仓库',private:'团队只读凭据（示例）'},git.access)}</select></label>
+    <div class="bar"><span class="muted">请勿输入真实凭据</span>${button('scan','模拟扫描','main-action','arrow-right')}</div></section>
+    <aside class="panel stack">${title('layers','示例仓库')}
+    <div class="shade compact"><strong>team / engineering-skills</strong>
+    <div class="mono">skills/<br>├─ mc-engineering/SKILL.md<br>├─ api-review/SKILL.md<br>├─ release-notes/SKILL.md<br>└─ report-export/SKILL.md</div></div>
+    <p class="sub">所有合规地址均使用此样例。可将子目录改为 skills/api-review，单独导入一个 Skill。</p>
+    <p class="sub">选择已有 Skill 时，保留管理台已发布的使用场景。首次导入默认仅允许点名。</p></aside>
+    </div></div>`;
+}
+function scan(){
+  const url=q('#sp-url').value.trim(),ref=q('#sp-ref').value.trim()||'main',dir=q('#sp-dir').value.trim().replace(/\/+$/,'');
+  let parsed;
+  try{parsed=new URL(url)}catch{}
+  if(!parsed||parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.search||parsed.hash||parsed.pathname==='/'||url.includes('\\')){
+    notify('请填写 HTTPS 仓库链接，移除账号、密钥、参数和片段。','bad');return;
+  }
+  if(dir.startsWith('/')||dir.includes('\\')||dir.split('/').includes('..')||ref.includes('..')){
+    notify('请使用仓库内的相对目录及有效分支名。','bad');return;
+  }
+  git={url,ref,dir,access:q('#sp-credentials').value};
+  candidates=upstream.filter(s=>!dir||s.path.startsWith(dir+'/')).map(original=>{
+    const s=copy(original), current=live[s.id], pending=drafts[s.id];
+    s.repo=url;s.ref=ref;s.sha='4ec29a1';s.version=nextVersion(s.id);
+    if(current)s.policy=copy(current.policy);
+    const blocked=pending?'已有待审稿':current&&current.repo!==url?'同名来源冲突':current&&current.body===s.body?'内容无变化':'';
+    return {s,blocked};
+  });
+  picked=candidates.filter(c=>!c.blocked&&!c.s.dependency).slice(0,1).map(c=>c.s.id);
+  render('scan');
+}
+function selectView(){
+  head('选择 Skill',`<p class="sub">${txt(git.url)} · ${txt(git.ref)} · <span class="mono">4ec29a1</span></p>`);
+  body.innerHTML=`<div class="stack">${stage(1)}<section class="panel stack"><div class="between"><h2>扫描到 ${candidates.length} 个 Skill</h2>${badge('示例快照')}</div>
+    <div class="list">${candidates.length?candidates.map(({s,blocked})=>`<div class="entry">
+     <label class="check grow"><input type="checkbox" data-pick="${s.id}" ${blocked?'disabled':''} ${checked(picked.includes(s.id))}>
+     <span><strong>${txt(s.title)}</strong><br><span class="mono">${txt(s.path)}</span>${s.dependency?`<br><span class="sub">缺少 ${txt(s.dependency)}，只能保存草稿</span>`:''}</span></label>
+     ${badge(blocked||(s.dependency?'依赖缺失':live[s.id]?'更新至 v'+s.version:'新导入'),blocked?'':s.dependency?'warn':'ok')}</div>`).join(''):'<p class="sub">未找到 SKILL.md，请返回并调整子目录。</p>'}</div>
+     <div class="bar">${button('git','上一步')}<div class="row"><span id="sp-picked" class="sub">已选 ${picked.length} 项</span>${button('configure','配置使用场景','main-action','arrow-right',picked.length?'':'disabled')}</div></div>
+    </section></div>`;
+}
+function policyEditor(s){
+  const p=s.policy;
+  return `<section class="panel stack">
+    <div class="between">${title('sliders-horizontal','使用场景')}${badge('版本级配置')}</div>
+    <label>场景说明<textarea id="sp-note" rows="3" maxlength="480" placeholder="写明适用的任务，以及应跳过的场景。">${txt(p.scenario)}</textarea></label>
+    <div class="compact"><strong class="sub">自动匹配范围</strong>
+      <div class="segment" role="group" aria-label="自动匹配范围">${Object.entries(modes).map(([k,label])=>button('mode:'+k,label,'','',`aria-pressed="${k===p.mode}"`)).join('')}</div></div>
+    ${p.mode===prefixMode?`<div class="input-pair"><label>项目前缀<input id="sp-prefix" value="${txt(p.projectNamePrefix)}" maxlength="48" autocomplete="off"></label>
+     <label class="check"><input id="sp-ignore" type="checkbox" ${checked(p.ignoreCase)}>忽略大小写</label></div>
+     <label class="check toggleline">明确点名时允许跨项目<input class="toggle" id="sp-override" type="checkbox" role="switch" ${checked(p.allowExplicitOverride)}></label>`:''}
+    <div class="preview compact"><strong class="sub">Skill 顶部预览</strong><p id="sp-top"></p><span class="muted" id="sp-boundary"></span></div>
+    <div id="sp-error" class="notice bad" hidden role="alert"></div>
+    ${editing.length>1?button('batch','将此范围套用到所有已选项','flat'):''}
+    <div class="bar">${button(fromGit?'scan':'list',fromGit?'上一步':'返回列表','flat')}${button('save',editing.length>1?'保存 '+editing.length+' 份草稿':'保存并审核','main-action','arrow-right')}</div>
+  </section>`;
+}
+function trialPanel(s,preview){
+  return `<section class="panel stack">
+    <div class="between">${title('flask-conical','Agent 试算')}${badge(preview?'按当前配置':'已发布 v'+s.version,'alt')}</div>
+    <div class="compact">
+      <label>当前项目名<input id="sp-project" value="${txt(trial.project)}" placeholder="留空表示未知" maxlength="96" autocomplete="off"></label>
+      <div class="row tight">${['mc-order','billing','mcp-tools',''].map(v=>button('project:'+v,v||'未知','chip')).join('')}</div>
+    </div>
+    <div class="pair"><label>用户要求<select id="sp-request">${options({auto:'未点名',explicit:'明确点名',mention:'仅提到名称',exclude:'明确禁用'},trial.request)}</select></label>
+    <label>任务内容<select id="sp-task">${options({match:s.task,unrelated:'无关任务',missing:'相关但缺少输入'},trial.task)}</select></label></div>
+    <label class="check"><input type="checkbox" id="sp-trusted" ${checked(trial.trusted)}>宿主已核实项目和点名信息</label>
+    <div id="sp-result" class="compact" aria-live="polite"></div>
+    <details><summary>查看 Agent 收到的内容</summary><div id="sp-response" class="compact"></div></details>
+  </section>`;
+}
+function assess(p,t){
+  const project=t.project.trim(),k=p.projectNamePrefix.trim();
+  const explicit=t.trusted&&t.request==='explicit';
+  const blocked=reason=>({tone:'bad',label:'不提供此 Skill',reason,scope:reason,summary:false,read:false});
+  if(errorOf(p))return blocked(errorOf(p));
+  if(p.mode==='DISABLED')return blocked('此 Skill 已停用。');
+  if(t.request==='exclude')return blocked('本轮用户明确禁用，优先跳过。');
+  if(/[\\/:]/.test(project))return blocked('请输入项目名，不能使用完整路径。');
+  if(p.mode!=='ALL'&&!t.trusted)return blocked('宿主未提供可信信息，自报的项目名和点名不能解锁受限 Skill。');
+  if(p.mode==='EXPLICIT_ONLY'&&!explicit)return blocked('仅接受本轮明确点名，提及名称不算点名。');
+  let scopeText=p.mode==='ALL'?'不限项目。':'用户明确指定此 Skill。';
+  if(p.mode===prefixMode){
+    const hit=p.ignoreCase?project.toLowerCase().startsWith(k.toLowerCase()):project.startsWith(k);
+    if(hit)scopeText=`项目 ${project} 符合前缀 ${k}。`;
+    else if(explicit&&p.allowExplicitOverride)scopeText='本轮明确点名，允许跳过前缀检查。';
+    else return blocked((project?'项目名不符合前缀。':'当前项目未知。')+(explicit?'跨项目例外已关闭。':t.request==='mention'?'提及名称不算点名。':'本轮未点名。'));
+  }
+  const summary=explicit||t.task!=='unrelated';
+  const read=summary&&t.task==='match';
+  const reason=!summary?'任务与使用场景无关，匹配时跳过。':t.task==='missing'?'Agent 发现缺少必要输入，跳过正文。':!read?'任务不适用，Agent 看过摘要后跳过。':'Agent 核对任务后，可凭本轮标识获取正文。';
+  return {tone:read?'ok':'warn',label:read?'可按需读取正文':summary?'仅查看摘要':'未匹配此任务',reason,scope:scopeText,summary,read};
+}
+function refreshTrial(){
+  const s=screen==='edit'?cur():live[chosen],p=s.policy,decision=assess(p,trial),err=errorOf(p);
+  if(screen==='edit'){
+    q('#sp-top').textContent=p.scenario.trim()||'待填写场景说明';
+    q('#sp-boundary').textContent=scope(p);
+    q('#sp-error').hidden=!err;q('#sp-error').textContent=err;
+    q('[data-go="save"]').disabled=!!err;
+  }
+  const stop=decision.tone==='bad';
+  const step=(name,status,reason)=>`<li><span class="dot ${status}">${icon(status==='ok'?'check':status==='bad'?'x':'minus')}</span><div><strong>${txt(name)}</strong><p class="muted">${txt(reason)}</p></div></li>`;
+  q('#sp-result').innerHTML=`<div class="result ${decision.tone}"><div class="row">${icon(stop?'x':decision.read?'shield-check':'minus')}<b>${decision.label}</b></div></div>
+    <ol class="trace">${step('平台检查',stop?'bad':'ok',decision.scope)}
+    ${step('场景摘要',decision.summary?'ok':'',stop?'受限项不进入候选。':decision.summary?'返回场景说明和适用范围。':decision.reason)}
+    ${step('正文读取',decision.read?'ok':'',decision.summary?decision.reason:'不绑定版本，不返回正文。')}</ol>`;
+  const answer={decision:decision.summary?'MATCH':'NO_MATCH',delivery:'PREVIEW'};
+  const changed=screen==='edit'&&live[s.id]&&JSON.stringify(live[s.id].policy)!==JSON.stringify(p);
+  if(decision.summary)answer.skill={id:s.id,version:changed?nextVersion(s.id):s.version,usagePolicy:{scenario:p.scenario.trim(),scope:scope(p)}};
+  q('#sp-response').innerHTML=`<pre>${txt(JSON.stringify(answer,null,2))}</pre>${decision.read?button('read','模拟读取正文','','book-open'):''}`;
+}
+function editView(){
+  const s=cur(),old=live[s.id];
+  head(s.title,info(s),fromGit?badge('第 '+(index+1)+' 项 / 共 '+editing.length+' 项'):gitAction());
+  body.innerHTML=`<div class="stack">${fromGit?stage(2):''}
+    ${editing.length>1?`<div class="tabs">${editing.map((item,i)=>button('item:'+i,item.title,'','',`aria-pressed="${i===index}"`)).join('')}</div>`:''}
+    <div class="between"><div class="row tight">${old?badge('已发布 v'+old.version,'ok'):badge('首次导入','warn')}
+    <span class="sub">${old?'当前修改仅在审核通过后生效。':'默认仅在用户明确点名时提供。'}</span></div>
+    ${old?button('compare','试算已发布版本','flat','flask-conical'):''}</div>
+    ${s.dependency?`<div class="notice warn">缺少必需文件 ${txt(s.dependency)}，可以存草稿，暂不可发布。</div>`:''}
+    <div class="split">${policyEditor(s)}${trialPanel(s,true)}</div></div>`;
+  refreshTrial();
+}
+function trialView(){
+  const s=live[chosen];
+  head('Agent 试算','<p class="sub">只使用已发布版本。任务相关性和宿主信息由输入模拟。</p>',comparing?button('resume','返回本次编辑','','sliders-horizontal'):button('edit:'+s.id,'配置使用场景','','sliders-horizontal'));
+  body.innerHTML=`<div class="split"><section class="panel stack">${title('layers','当前生效版本')}
+    <label>选择 Skill<select id="sp-live">${options(Object.fromEntries(Object.values(live).map(v=>[v.id,v.title+' · v'+v.version])),s.id)}</select></label>
+    ${info(s)}<div class="preview compact"><h3>使用场景</h3><p>${txt(s.policy.scenario)}</p><span class="sub">${txt(scope(s.policy))}</span></div>
+    ${drafts[s.id]?`<div class="notice warn">v${drafts[s.id].version} 尚未发布，试算仍使用 v${s.version}。</div>${button('review:'+s.id,'查看待审稿')}`:''}
+    <div class="shade compact"><h3>快捷测试</h3><div class="row tight">${['前缀匹配','不符合前缀','跨项目点名','仅提及名称','项目未知','未经核实','缺少输入','明确禁用'].map((label,i)=>button('case:'+i,label,'chip')).join('')}</div></div>
+    </section>${trialPanel(s,false)}</div>`;
+  refreshTrial();
+}
+function save(){
+  const invalid=editing.findIndex(s=>errorOf(s.policy));
+  if(invalid>=0){index=invalid;render('edit');notify('请修正「'+cur().title+'」的场景配置。','bad');return}
+  if(editing.length===1&&!drafts[cur().id]&&live[cur().id]?.body===cur().body&&JSON.stringify(live[cur().id]?.policy)===JSON.stringify(cur().policy)){
+    notify('正文和配置均未改变，继续使用已发布版本。');return;
+  }
+  for(const s of editing){
+    const item=copy(s);item.policy.scenario=item.policy.scenario.trim();item.policy.projectNamePrefix=item.policy.projectNamePrefix.trim();
+    item.version=drafts[item.id]?.version||nextVersion(item.id);
+    drafts[s.id]=item;
+  }
+  reviewIds=editing.map(s=>s.id);
+  render('review','已保存 '+reviewIds.length+' 份草稿。逐份审核后，Agent 才能获取新版本。');
+}
+function reviewView(){
+  const s=drafts[reviewIds[0]],old=live[s.id];
+  head('审核发布',info(s),button('list','稍后审核'));
+  const summary=v=>`<div class="compact"><div class="row">${badge(v===old?'生效中 v'+v.version:'待审核 v'+v.version,v===old?'ok':'warn')}<strong>${txt(v.title)}</strong></div>
+      <p>${txt(v.policy.scenario)}</p><p class="sub">${txt(scope(v.policy))}</p></div>`;
+  body.innerHTML=`<div class="stack">${fromGit?stage(3):''}
+    ${reviewIds.length>1?`<div class="tabs">${reviewIds.map((id,i)=>button('reviewItem:'+i,drafts[id].title,'','',`aria-pressed="${i===0}"`)).join('')}</div>`:''}
+    <div class="split"><section class="panel stack">${title('file-text','版本对照')}
+      ${old?`<div class="shade">${summary(old)}</div>`:'<span class="sub">首次发布，无历史版本。</span>'}
+      ${summary(s)}
+      <div class="sub">${old?(old.body===s.body?'原正文未变。':'原正文有变更，请检查下方对照。'):'请检查新导入的正文。'}</div>
+      <details open><summary>分发给 Agent 的 SKILL.md</summary><pre>${txt(md(s))}</pre></details>
+      ${old&&old.body!==s.body?`<details><summary>上版正文</summary><pre>${txt(md(old,true))}</pre></details>`:''}
+    </section>
+    <section class="panel stack">${title('shield-check','发布检查')}
+      ${s.source==='Git'?`<div class="compact"><strong>Git 来源</strong><div class="mono">${txt(s.repo)}<br>${txt(s.path)}<br>${txt(s.ref)} · ${txt(s.sha)}</div>
+        <details><summary>查看仓库原文</summary><pre>${txt(md(s,true))}</pre></details></div>`:'<p>此稿继承平台归纳的正文，正式发布还需通过原有证据审核。</p>'}
+      ${s.dependency?`<div class="notice bad">缺少必需文件 ${txt(s.dependency)}，无法发布。</div>`:`<div class="notice ok">${s.policy.mode==='DISABLED'?'发布后将停止提供此 Skill。':'无需附加文件，可单独分发。'}</div>`}
+      <label class="check"><input type="checkbox" id="sp-confirm" ${s.dependency?'disabled':''}>我已核对来源、正文、依赖和使用场景</label>
+      <div class="row">${button('publish','确认发布 v'+s.version,'main-action','check','disabled')}${button('revise','修改场景')}</div>
+      <details><summary>驳回草稿</summary><div class="compact"><label>驳回原因<textarea id="sp-reason" maxlength="240" rows="2"></textarea></label>
+      ${button('reject','确认驳回','danger')}<p id="sp-reject-error" class="muted" role="alert"></p></div></details>
+    </section></div></div>`;
+}
+function resolveReview(approve){
+  const id=reviewIds[0],s=drafts[id];
+  if(approve){
+    if(!q('#sp-confirm').checked||s.dependency||errorOf(s.policy))return;
+    if(live[id])archive.unshift({...live[id],reason:'已替换'});
+    live[id]=s;chosen=id;
+  }else{
+    const reason=q('#sp-reason').value.trim();
+    if(!reason){q('#sp-reject-error').textContent='请先填写驳回原因。';return}
+    archive.unshift({...s,reason:'已驳回 · '+reason});
+  }
+  delete drafts[id];reviewIds.shift();
+  const msg=(approve?'已模拟发布 ':'已驳回 ')+s.title+' v'+s.version+'。';
+  render(reviewIds.length?'review':approve?'test':'list',msg);
+}
+function flowView(){
+  head('整体流程','<p class="sub">草稿通过审核后，才会进入 Agent 的匹配范围。</p>',gitAction());
+  function lane(symbol,name,rows,action){
+    return `<section class="panel stack flow">${title(symbol,name)}<ol class="trace">${rows.map(([label,sub,fail],i)=>`<li><span class="dot ok">${i+1}</span><div>
+      <strong>${label}</strong><p class="sub">${sub}</p>${fail?`<p class="warn">${fail}</p>`:''}</div></li>`).join('')}</ol>${action}</section>`;
+  }
+  body.innerHTML=`<div class="stack"><div class="split">${lane('git-branch','管理员发布',[
+    ['粘贴 Git 链接','选择分支和目录，固定本次预览的提交。','来源无效时停止扫描。'],
+    ['选择 SKILL.md','逐项核对名称、依赖和上游差异。','同名冲突暂停导入，缺依赖仅可存草稿。'],
+    ['配置使用场景','写明适用任务，选择项目范围与点名例外。',''],
+    ['按草稿试算','验证前缀、跨项目点名、禁用和未知项目。',''],
+    ['审核后发布','新版本生效，下一轮匹配采用新规则。','驳回时继续沿用已发布版。']
+  ],button('list','查看版本列表','','layers'))}${lane('flask-conical','Agent 每轮获取',[
+    ['宿主提供本轮上下文','取得目标项目名、用户点名或明确禁用信号。','未经核实的信息不能解锁受限 Skill。'],
+    ['平台执行强制规则','检查发布状态、用户禁用、项目范围与点名例外。','未通过时不返回该 Skill。'],
+    ['仅匹配合规候选','按意图或任务相关性匹配，返回顶层场景摘要。','没有合适候选时返回 NO_MATCH。'],
+    ['Agent 判断是否继续','复核任务目标、必要输入和权限。','不适用时跳过正文并记录 SKIPPED。'],
+    ['读取正文并记录采用情况','每页重新校验身份、轮次、版本和策略。','策略失效或切换项目时重新匹配。']
+  ],button('test','进入 Agent 试算','main-action','flask-conical'))}</div>
+  <div class="shade sub">上游有新提交时，重新扫描并继承已审场景。旧版本链接、HTTP 直读和 MCP 资源读取均须执行相同限制。</div></div>`;
+}
+function scoreView(){
+  head('方案置信度','<p class="sub">评估当前架构能否实现预期行为。分数来自工程判断，不能视作实测成功率。</p>',button('flow','查看整体流程','','workflow'));
+  const scores=[
+    [9,'管理台与版本审核','已有版本库、审核页和发布状态，可复用草稿流程。','验证 Git 稿独立审核、并发发布和驳回保留旧版。'],
+    [8,'规则判定与试算','项目名前缀、点名开关和禁用优先级均可直接测试。','在 Java 服务端复跑同一组正反例，检查每个读取入口。'],
+    [7,'Git 仓库导入','提交快照和草稿可以分开处理。原型只使用示例仓库。','接入实际 Git 服务，测试私有仓库、分支变更、超限及多文件依赖。'],
+    [6,'跨宿主一致性','当前宿主的项目名与点名信号尚未接入可信校验。','对 HTTP、MCP、Python 联调，验证伪造点名、旧链接、旧轮次均不能越权。']
+  ];
+  body.innerHTML=`<div class="stack"><div class="panel row"><div class="tally">7.5 <span class="sub">/ 10</span></div>
+    <div class="grow compact"><h2>中高 · 建议先做单宿主试点</h2><p class="sub">四项等权。先验证宿主能否可靠提供项目名和明确点名信号。</p></div></div>
+    <div class="pair">${scores.map(([score,name,evidence,gate])=>`<section class="panel stack">
+     <div class="between"><h3>${name}</h3>${badge(score+' / 10',score>7?'ok':'warn')}</div>
+     <div class="score ${score>7?'ok':'warn'}" aria-hidden="true">${Array.from({length:10},(_,i)=>`<i class="${i<score?'fill':''}"></i>`).join('')}</div>
+     <p>${evidence}</p><p class="sub">待验证 · ${gate}</p></section>`).join('')}</div>
+     <div class="notice warn">上线前必须确认受限内容无法从其他入口读取。即使总分较高，任一入口未通过也应暂缓开放。</div>
+    </div>`;
+}
+function render(next,text=''){
+  const previous=screen;
+  if(next!=='test')comparing=false;
+  screen=next;
+  navigation();notify(text);
+  const views={list:listView,git:gitView,scan:selectView,edit:editView,test:trialView,review:reviewView,flow:flowView,score:scoreView};
+  views[screen]();
+  if(previous!==screen&&app.getBoundingClientRect().top<0)app.scrollIntoView({block:'start'});
+  // REFRESH_ICONS
+}
+function editOne(item){
+  editing=[copy(item)];index=0;fromGit=false;render('edit');
+}
+function selectCase(i){
+  const p=live[chosen].policy,k=p.projectNamePrefix||'mc',other='billing'.startsWith(k.toLowerCase())?'store':'billing';
+  trial={project:k+'-order',request:'auto',task:'match',trusted:true};
+  if([1,2,3].includes(i))trial.project=other;
+  if(i===2)trial.request='explicit';
+  if(i===3)trial.request='mention';
+  if(i===4)trial.project='';
+  if(i===5)trial.trusted=false;
+  if(i===6)trial.task='missing';
+  if(i===7)trial.request='exclude';
+  render('test');
+}
+app.addEventListener('click',e=>{
+  const el=e.target.closest('button[data-go]');
+  if(!el||el.disabled)return;
+  const [act,arg]=el.dataset.go.split(':');
+  switch(act){
+    case 'list':case 'flow':case 'score':case 'git':render(act);break;
+    case 'update':{
+      const s=live[arg];git={url:s.repo,ref:s.ref,dir:s.path.slice(0,s.path.lastIndexOf('/')),access:'public'};
+      render('git','已带入原仓库和目录。扫描新提交后，继续使用已发布的场景规则。');break;
+    }
+    case 'scan':if(screen==='edit')render('scan');else scan();break;
+    case 'configure':
+      if(!picked.length)return;
+      editing=candidates.filter(c=>picked.includes(c.s.id)).map(c=>copy(c.s));index=0;fromGit=true;render('edit');break;
+    case 'item':index=Number(arg);render('edit');break;
+    case 'mode':cur().policy.mode=arg;render('edit');q('[data-go="mode:'+arg+'"]').focus({preventScroll:true});break;
+    case 'batch':{
+      if(errorOf(cur().policy)){notify('请先补全当前规则。','bad');return}
+      const config=copy(cur().policy);
+      editing.forEach(s=>s.policy={...config,scenario:s.policy.scenario});
+      render('edit','已套用匹配范围，保留各 Skill 独立的场景说明。');break;
+    }
+    case 'project':trial.project=arg;q('#sp-project').value=arg;refreshTrial();break;
+    case 'save':save();break;
+    case 'review':reviewIds=[arg];fromGit=false;render('review');break;
+    case 'reviewItem':reviewIds.unshift(...reviewIds.splice(Number(arg),1));render('review');break;
+    case 'publish':resolveReview(true);break;
+    case 'reject':resolveReview(false);break;
+    case 'revise':editing=reviewIds.map(id=>copy(drafts[id]));index=0;render('edit');break;
+    case 'draft':editOne(drafts[arg]);break;
+    case 'edit':editOne(drafts[arg]||live[arg]);if(drafts[arg])notify('已有待审稿，当前编辑其配置。');break;
+    case 'compare':chosen=cur().id;comparing=true;render('test');break;
+    case 'resume':render('edit');break;
+    case 'test':comparing=false;if(arg)chosen=arg;render('test');break;
+    case 'case':selectCase(Number(arg));break;
+    case 'read':{
+      const s=screen==='edit'?cur():live[chosen];
+      if(assess(s.policy,trial).read)el.outerHTML=`<p class="muted">${screen==='edit'?'按当前配置预览':'本轮模拟读取'} · SKILL.md</p><pre>${txt(md(s))}</pre>`;
+      break;
+    }
+  }
+});
+app.addEventListener('input',e=>{
+  const el=e.target;
+  if(el.id==='sp-note')cur().policy.scenario=el.value;
+  else if(el.id==='sp-prefix')cur().policy.projectNamePrefix=el.value;
+  else if(el.id==='sp-project')trial.project=el.value;
+  else return;
+  refreshTrial();
+});
+app.addEventListener('change',e=>{
+  const el=e.target;
+  if(el.hasAttribute('data-pick')){
+    picked=Array.from(app.querySelectorAll('[data-pick]:checked'),c=>c.dataset.pick);
+    q('#sp-picked').textContent='已选 '+picked.length+' 项';q('[data-go="configure"]').disabled=!picked.length;return;
+  }
+  switch(el.id){
+    case 'sp-live':chosen=el.value;render('test');return;
+    case 'sp-ignore':cur().policy.ignoreCase=el.checked;break;
+    case 'sp-override':cur().policy.allowExplicitOverride=el.checked;break;
+    case 'sp-request':trial.request=el.value;break;
+    case 'sp-task':trial.task=el.value;break;
+    case 'sp-trusted':trial.trusted=el.checked;break;
+    case 'sp-confirm':q('[data-go="publish"]').disabled=!el.checked||!!drafts[reviewIds[0]].dependency;return;
+    default:return;
+  }
+  refreshTrial();
+});
+const start=location.hash.slice(1);
+render(['list','git','test','flow','score'].includes(start)?start:'edit');
+})();
+</script>
+</body>
+</html>

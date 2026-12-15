@@ -3,61 +3,29 @@ package com.melon.skill.memory;
 import com.melon.skill.access.MemoryAccess;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
-/** 一个 Skill 目录，公开读取与人工发布分别授权。 */
+/** 管理台操作。Agent 只通过轮次接口展开目录。 */
 @RestController
 @RequestMapping("/v1")
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
 public final class MemoryController {
-    public record Match(String intent, String query, String taskContextId) {}
     record Batch(List<String> legacyCandidates, List<String> traceIds, String reprocessId) {}
-    record Confirmation(boolean confirmed, String reviewKey, String reviewer, List<AgentSkills.RuleApproval> rules) {}
+    record Confirmation(boolean confirmed, String reviewKey, String reviewer, List<AgentSkills.RuleApproval> rules,boolean dependenciesConfirmed) {}
 
     private final MemoryAccess access;
     private final AgentSkills skills;
-    private final MemoryTaskInbox tasks;
     private final MemoryBatchProcessor batch;
-    private final MemoryModel model;
 
-    MemoryController(MemoryAccess access, AgentSkills skills, MemoryTaskInbox tasks,
-                     MemoryBatchProcessor batch, MemoryModel model) {
+    MemoryController(MemoryAccess access, AgentSkills skills,
+                     MemoryBatchProcessor batch) {
         this.access = access;
         this.skills = skills;
-        this.tasks = tasks;
         this.batch = batch;
-        this.model = model;
-    }
-
-    @GetMapping("/skills")
-    public List<AgentSkills.View> catalog() { return skills.catalog(); }
-
-    @GetMapping("/skills/{id}/versions/{version}")
-    public AgentSkills.View get(@PathVariable String id, @PathVariable int version) { return skills.published(id, version); }
-
-    @GetMapping(value = "/skills/{id}/versions/{version}/content", produces = "text/markdown;charset=UTF-8")
-    String content(@PathVariable String id, @PathVariable int version) { return get(id, version).content(); }
-
-    @PostMapping("/skills/match")
-    public List<AgentSkills.View> match(@RequestBody Match request,
-                                      @RequestHeader(name = "Authorization", required = false) String auth) {
-        var catalog = skills.catalog();
-        if (catalog.isEmpty()) return List.of();
-        var exact = catalog.stream().filter(item -> item.taskType().equals(request.intent())).toList();
-        if (!exact.isEmpty()) return exact;
-        String query = request.query();
-        if ((query == null || query.isBlank()) && request.taskContextId() != null) {
-            query = tasks.find(request.taskContextId()).filter(item -> item.owner().equals(MemoryAccess.owner(auth)))
-                    .map(item -> item.context().task().summary()).orElse(null);
-        }
-        if (query == null || query.isBlank()) return List.of();
-        String taskType = model.match(query, catalog);
-        return catalog.stream().filter(item -> item.taskType().equals(taskType)).toList();
     }
 
     @GetMapping("/skill-admin/versions")
@@ -75,6 +43,31 @@ public final class MemoryController {
                 request.traceIds() == null ? List.of() : request.traceIds(), request.reprocessId());
     }
 
+    record Revoke(boolean confirmed,String reviewKey,String reviewer,String reason) {}
+
+    @PostMapping("/skill-admin/versions/{id}/{version}/revoke")
+    AgentSkills.Version revoke(@RequestHeader(name="Authorization",required=false) String auth,
+                               @PathVariable String id,@PathVariable int version,@RequestBody Revoke revoke) {
+        access.requireAdmin(auth);
+        return skills.revoke(id,version,revoke);
+    }
+
+    @GetMapping("/skill-admin/versions/{id}/{version}/asset")
+    java.util.Map<String,String> asset(@RequestHeader(name="Authorization",required=false) String auth,
+                                       @PathVariable String id,@PathVariable int version,@RequestParam String path) {
+        access.requireAdmin(auth);
+        return java.util.Map.of("text",skills.assetText(skills.version(id,version),path));
+    }
+
+    record Edit(String reviewKey,String usageScenario) {}
+
+    @PostMapping("/skill-admin/versions/{id}/{version}/scenario")
+    AgentSkills.Version scenario(@RequestHeader(name = "Authorization", required = false) String auth,
+                                 @PathVariable String id,@PathVariable int version,@RequestBody Edit edit) {
+        access.requireAdmin(auth);
+        return skills.editScenario(id,version,edit.reviewKey(),edit.usageScenario());
+    }
+
     @PostMapping("/skill-admin/versions/{id}/{version}/publish")
     AgentSkills.View publish(@RequestHeader(name = "Authorization", required = false) String auth,
                              @PathVariable String id, @PathVariable int version, @RequestBody Confirmation confirmation) {
@@ -83,6 +76,12 @@ public final class MemoryController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "需要管理员明确确认发布");
         }
         return skills.publish(id, version, confirmation);
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    org.springframework.http.ResponseEntity<?> status(ResponseStatusException e) {
+        return org.springframework.http.ResponseEntity.status(e.getStatusCode())
+                .body(java.util.Map.of("error",String.valueOf(e.getReason())));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

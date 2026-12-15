@@ -17,6 +17,10 @@
 
 管理台「采集记录」可查看任务、轨迹和决策。对应读取接口位于 `/v1/memory-admin`，使用管理员令牌。
 
+## Git 导入与场景配置
+
+管理台选择「从 Git 导入」，扫描后按固定提交保存草稿。详情见[接口、部署参数与累计回归](git-import-check/implementation.md)。新建 Git 和归纳草稿均须保存使用场景、重新读取审核材料并指定审核人。Git 稿有依赖或包含其他文件时还须确认清单。
+
 ## 归纳与人工发布
 
 - `POST /v1/skill-admin/batches` 整理已收到任务结束事件的待归纳轨迹。可传 `{"legacyCandidates":["历史候选完整 ID"]}`，读取旧草稿引用的原上报。返回生成版本、旧草稿与新 Skill 的映射，以及模型未归类的来源。 也可以传 `{"traceIds":["轨迹 ID"]}` 指定任意原状态的轨迹，单批最多 32 条，以便逐批重新归纳全量上报。一次操作的各批次可复用同一个 `reprocessId`，失败重试沿用该编号。
@@ -26,13 +30,12 @@
 
 ## Agent 取用 Skill
 
-- `GET /v1/skills` 列出每种任务类型的最新已发布版本。
-- `POST /v1/skills/match` 可传 `intent`、`query` 或 `taskContextId`。优先按任务类型精确匹配，描述匹配由模型从已发布目录选择。
-- `GET /v1/skills/{id}/versions/{version}` 返回版本与 Markdown 内容。追加 `/content` 可直接取 Markdown。
-- 旧版 MCP 还提供 `skill_match`、三个上报工具以及 `skill://{id}/versions/{version}` Markdown 资源。
+按 [V1 场景目录](skill-scenario-groups.md) 分层取用。调用 `POST /v1/turns/begin` 时指定 `"delivery":"PREVIEW"`。从 `items` 中选择通过本地条件的组或 Skill，调用 `POST /v1/turns/skill` 传 `turnId` 和 `targets:[{ref}]`。组返回下级摘要，Skill 返回正文。结束提交 `adoptions:[{ref,adoption}]`。无场景版本及旧直读入口均不分发。
+
+管理员在「场景管理」编辑目录。保存草稿不会影响线上，审核发布后生效。Git 仅组内草稿发布后，在场景管理中点击「加入已审核的项目」并核对整个目录，发布前不会作为独立项分发。
 
 ## 验证
 
-运行 `mvn test` 和 `python -m unittest discover -s src/test/python`。
+运行 `mvn test`。包含实时 Git、固定快照、管理台和隔离私仓的完整检查使用 [regress.ps1](git-import-check/regress.ps1)。
 
 运行 `mvn "-Dchannel.python=python" test` 可一并验证 MCP 独立收件及关闭 MCP 后的真实 Python 脚本投递。默认不传该属性时跳过 Python 进程用例。详见[双通道测试范围](agent-channels.md)和[宿主验收条件](agent-hosts.md)。

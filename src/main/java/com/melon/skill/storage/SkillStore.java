@@ -48,6 +48,12 @@ public final class SkillStore {
                 .stream().findFirst();
     }
 
+    public <T> List<T> revisions(String category, String id, Class<T> type) {
+        return jdbc.query("""
+                        SELECT payload FROM skill_documents WHERE category=? AND document_id=? ORDER BY revision DESC
+                        """, (row, number) -> decode(row.getString(1), type), category, id);
+    }
+
     public <T> List<T> list(String category, Class<T> type) {
         return jdbc.query("""
                         SELECT payload FROM skill_documents WHERE category=? ORDER BY created_at DESC, document_id

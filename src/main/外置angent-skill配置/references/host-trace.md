@@ -6,7 +6,7 @@
 
 ## Agent 主动上报
 
-按[逐轮协议](../SKILL.md)先执行 `report-task` 和 `match-skills`。最终回复前，将整轮 JSON 通过标准输入送入 `python -X utf8 run_skill.py report-turn`。以下示例沿用[任务上下文示例](task-context.md)的原报文，记录一次成功读取附件的工具调用。
+独立采集使用 `report-task`。业务 Skill 查找只按[逐轮协议](../SKILL.md)执行。最终回复前，将整轮 JSON 通过标准输入送入 `python -X utf8 run_skill.py report-turn`。以下示例沿用[任务上下文示例](task-context.md)的原报文，记录一次成功读取附件的工具调用。
 
 ```json
 {

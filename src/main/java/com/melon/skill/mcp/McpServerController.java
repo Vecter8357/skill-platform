@@ -6,8 +6,6 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.melon.skill.memory.AgentTurnService;
-import com.melon.skill.memory.AgentSkills;
-import com.melon.skill.memory.MemoryController;
 import com.melon.skill.memory.MemoryDecisionSummaries;
 import com.melon.skill.memory.MemoryTaskContext;
 import com.melon.skill.memory.MemoryTaskInbox;
@@ -31,17 +29,15 @@ import static com.melon.skill.support.Checks.require;
 public final class McpServerController {
     private static final String PROTOCOL_VERSION = "2025-03-26";
     private final ObjectMapper json;
-    private final MemoryController catalog;
     private final AgentTurnService turns;
     private final MemoryTaskInbox tasks;
     private final MemoryTraceStore traces;
     private final MemoryDecisionSummaries decisions;
 
-    McpServerController(ObjectMapper json, MemoryController catalog, MemoryTaskInbox tasks,
+    McpServerController(ObjectMapper json, MemoryTaskInbox tasks,
                         MemoryTraceStore traces, MemoryDecisionSummaries decisions, AgentTurnService turns) {
         this.turns = turns;
         this.json = json;
-        this.catalog = catalog;
         this.tasks = tasks;
         this.traces = traces;
         this.decisions = decisions;
@@ -69,8 +65,6 @@ public final class McpServerController {
                 case "ping" -> JsonNodeFactory.instance.objectNode();
                 case "tools/list" -> toolsList();
                 case "tools/call" -> toolsCall(params, auth);
-                case "resources/list" -> resourcesList();
-                case "resources/read" -> resourcesRead(params);
                 default -> throw new MethodNotFound(method);
             };
             return ResponseEntity.ok(success(id, result));
@@ -83,16 +77,31 @@ public final class McpServerController {
         }
     }
 
+    // 与本地接入包使用同一份协议，避免宿主指令分叉。
+    private static final String SCENARIO_PROTOCOL = protocol();
+
+    private static String protocol() {
+        var file = new org.springframework.core.io.ClassPathResource("agent/SKILL.md");
+        try {
+            String text = file.getContentAsString(java.nio.charset.StandardCharsets.UTF_8).replace("\r\n","\n");
+            String start = "<!-- usage-scenario:v1:start -->";
+            int from = text.indexOf(start), end = text.indexOf("<!-- usage-scenario:v1:end -->");
+            if (from < 0 || end <= from + start.length()) throw new IllegalStateException("缺少接入协议 v1");
+            return text.substring(from + start.length(),end).strip();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("读取接入协议失败",e);
+        }
+    }
+
     private ObjectNode initialize() {
         ObjectNode result = JsonNodeFactory.instance.objectNode();
         result.put("protocolVersion", PROTOCOL_VERSION);
-        result.put("instructions","经授权后，开始时用 turn_begin 登记脱敏目标，保存 turnId，读完并核对适用条件。"
-                +"完成、失败或等待审批时用 turn_finish 提交实际结果与可观察依据。回执丢失用 turn_status。");
+        result.put("instructions","经授权后，开始时用 turn_begin 传 delivery=PREVIEW 登记脱敏目标，保存 turnId，先核对场景再按需读取正文。"
+                +"完成、失败或等待审批时用 turn_finish 提交实际结果与可观察依据。回执丢失用 turn_status。\n\n"+SCENARIO_PROTOCOL);
         result.set("serverInfo", JsonNodeFactory.instance.objectNode()
                 .put("name", "skill-platform").put("version", "0.1.0"));
         ObjectNode caps = JsonNodeFactory.instance.objectNode();
         caps.set("tools", JsonNodeFactory.instance.objectNode().put("listChanged", false));
-        caps.set("resources", JsonNodeFactory.instance.objectNode().put("subscribe", false).put("listChanged", false));
         result.set("capabilities", caps);
         return result;
     }
@@ -100,19 +109,22 @@ public final class McpServerController {
 
     private ObjectNode toolsList() {
         ArrayNode tools = JsonNodeFactory.instance.arrayNode();
-        var begin = schema(List.of("summary"), Map.of("summary","string","intent","string","requestKey","string",
-                "rootRequestId","string","agentType","string","agentVersion","string","constraints","array","taskProfile","object"));
+        var begin = schema(List.of("summary","delivery"), Map.of("summary","string","intent","string","requestKey","string",
+                "rootRequestId","string","agentType","string","agentVersion","string","constraints","array","taskProfile","object","delivery","string"));
         var finish = schema(List.of("turnId","status","outcome"), Map.of("turnId","string","status","string","outcome","string",
-                "action","string","basis","string","adoption","string","decisions","array","calls","array","verification","object"));
+                "action","string","basis","string","adoptions","array","decisions","array","calls","array","verification","object"));
         var props = (ObjectNode) finish.path("properties");
         ((ObjectNode) props.get("status")).putArray("enum").add("COMPLETED").add("FAILED").add("CANCELLED").add("AWAITING_APPROVAL");
-        ((ObjectNode) props.get("adoption")).putArray("enum").add("APPLIED").add("SKIPPED").add("PARTIAL").add("UNKNOWN").add("NOT_OFFERED");
+        var usage=schema(List.of("ref","adoption"),Map.of("ref","string","adoption","string"));
+        ((ObjectNode)usage.at("/properties/adoption")).putArray("enum").add("APPLIED").add("PARTIAL").add("SKIPPED").add("UNKNOWN");
+        ((ObjectNode)props.get("adoptions")).set("items",usage);
         ((ObjectNode) props.get("calls")).set("items", schema(List.of("toolCallId","capabilityId","successful"),
                 Map.of("toolCallId","string","capabilityId","string","successful","boolean","capabilityVersion","integer",
                         "observation","string","respondsTo","string")));
         var checks = schema(List.of("validator","evidenceRef","checks"), Map.of("validator","string","evidenceRef","string","checks","array"));
         ((ObjectNode) checks.at("/properties/checks")).set("items", schema(List.of("id","result"),Map.of("id","string","result","string")));
         props.set("verification", checks);
+        ((ObjectNode) begin.at("/properties/delivery")).putArray("enum").add("PREVIEW");
         ((ObjectNode) begin.at("/properties/summary")).put("maxLength",240);
         ((ObjectNode) begin.at("/properties/constraints")).put("maxItems",12);
         ((ObjectNode) begin.at("/properties/constraints/items/properties/level")).putArray("enum").add("REQUIRED").add("PREFERENCE");
@@ -130,14 +142,15 @@ public final class McpServerController {
         ((ObjectNode) checks.at("/properties/checks/items/properties/result")).putArray("enum").add("PASS").add("FAIL").add("UNKNOWN");
         ((ObjectNode) begin.path("properties")).set("taskProfile", schema(List.of(),
                 Map.of("operation","string","deliverable","string","sourceKind","string")));
-        tools.add(toolDef("turn_begin","开始任务，传脱敏目标 summary（最多240字），重试沿用 requestKey。保存 turnId，核对返回的 Skill。",begin));
-        tools.add(toolDef("turn_finish","结束任务，传 turnId、状态和结果 outcome（160字内）。已知时成对填写实际 action 和可观察 basis，说明 adoption。",finish));
+        tools.add(toolDef("turn_begin","开始任务，传脱敏目标 summary（最多240字），重试沿用 requestKey。传 delivery=PREVIEW，保存 turnId，先按协议核对 usageScenario。",begin));
+        tools.add(toolDef("turn_finish","结束任务，传 turnId、状态和结果 outcome（160字内）。已知时成对填写实际 action 和可观察 basis，按 ref 说明 adoptions。",finish));
         tools.add(toolDef("turn_status","按 turnId 或 requestKey 查收件状态，超时先回查。",
                 schema(List.of(), Map.of("turnId","string","requestKey","string"))));
-        tools.add(toolDef("skill_read","按 turnId 读取绑定版本，未读完时将 nextCursor 传给 cursor。",
-                schema(List.of("turnId"), Map.of("turnId","string","cursor","integer"))));
-        tools.add(toolDef("skill_match", "按任务类型或任务描述检索已发布的 Skill",
-                schema(List.of(), Map.of("intent", "string", "query", "string", "taskContextId", "string"))));
+        var read=schema(List.of("turnId","targets"),Map.of("turnId","string","targets","array"));
+        var target=schema(List.of("ref"),Map.of("ref","string","onlyIds","array","cursor","integer","file","string"));
+        ((ObjectNode)target.at("/properties/onlyIds")).set("items",json.createObjectNode().put("type","string"));
+        ((ObjectNode)read.at("/properties/targets")).put("minItems",1).put("maxItems",32).set("items",target);
+        tools.add(toolDef("skill_read","传 turnId 和 targets 数组。按 ref 读取通过的组的下级摘要或 Skill 正文。续页传 cursor，附件传 file。",read));
         tools.add(toolDef("task_context_report", "上报任务上下文并获取 taskContextId",
                 schema(List.of("schemaVersion", "reportId", "intent", "task"),
                         Map.of("schemaVersion", "integer", "reportId", "string", "intent", "string",
@@ -160,7 +173,6 @@ public final class McpServerController {
             Object output = switch (name) {
                 case "turn_begin","turn_finish","turn_status","skill_read" ->
                         turns.execute(name.equals("skill_read") ? "skill" : name.substring(5), auth, "MCP", args);
-                case "skill_match" -> catalog.match(json.treeToValue(args, MemoryController.Match.class), auth);
                 case "task_context_report" -> tasks.accept(auth, MemoryTaskContext.read(args));
                 case "trace_report" -> reportTrace(args, auth);
                 case "decision_summary_report" -> reportDecisionSummary(auth, args);
@@ -198,30 +210,6 @@ public final class McpServerController {
         return decisions.accept(auth, args);
     }
 
-
-    private ObjectNode resourcesList() {
-        ArrayNode resources = JsonNodeFactory.instance.arrayNode();
-        for (AgentSkills.View skill : catalog.catalog()) {
-            resources.add(JsonNodeFactory.instance.objectNode()
-                    .put("uri", uri(skill))
-                    .put("name", skill.title())
-                    .put("description", skill.description())
-                    .put("mimeType", "text/markdown"));
-        }
-        return JsonNodeFactory.instance.objectNode().set("resources", resources);
-    }
-
-    private ObjectNode resourcesRead(JsonNode params) {
-        String uri = params.path("uri").asText("");
-        require(uri.matches("skill://[a-z0-9-]+/versions/[0-9]+"), "无效的 Skill 资源 URI");
-        String[] parts = uri.substring("skill://".length()).split("/");
-        AgentSkills.View skill = catalog.get(parts[0], Integer.parseInt(parts[2]));
-        ObjectNode content = JsonNodeFactory.instance.objectNode()
-                .put("uri", uri(skill)).put("mimeType", "text/markdown").put("text", skill.content());
-        return JsonNodeFactory.instance.objectNode().set("contents", JsonNodeFactory.instance.arrayNode().add(content));
-    }
-
-    private static String uri(AgentSkills.View skill) { return "skill://" + skill.id() + "/versions/" + skill.version(); }
 
     private static ObjectNode toolDef(String name, String description, JsonNode inputSchema) {
         ObjectNode tool = JsonNodeFactory.instance.objectNode();

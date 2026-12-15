@@ -9,11 +9,10 @@ import com.melon.skill.support.Digests;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 import static com.melon.skill.memory.MemoryTaskContext.fields;
@@ -26,14 +25,13 @@ public final class AgentTurnService {
     static final String TURNS = "agent-turn";
     private static final String KEYS = "agent-turn-key";
     private static final Set<String> STATES = Set.of("COMPLETED", "FAILED", "CANCELLED", "AWAITING_APPROVAL");
-    private static final Set<String> USAGE = Set.of("APPLIED", "PARTIAL", "SKIPPED", "UNKNOWN", "NOT_OFFERED");
 
     record Turn(String id, String owner, String channel, String context, String root, String intent,
                 String agentType, String agentVersion, String requestHash, Instant opened, String decision,
-                AgentSkills.Ref skill, String finishHash, String status, String adoption, Instant finished) {
+                AgentSkills.Ref skill, String finishHash, String status, String adoption, Instant finished, boolean preview) {
         Turn match(String result, AgentSkills.Ref ref) {
             return new Turn(id, owner, channel, context, root, intent, agentType, agentVersion, requestHash, opened,
-                    result, ref, finishHash, status, adoption, finished);
+                    result, ref, finishHash, status, adoption, finished, preview);
         }
     }
 
@@ -41,38 +39,36 @@ public final class AgentTurnService {
     private final MemoryTaskInbox tasks;
     private final MemoryTraceStore traces;
     private final MemoryDecisionSummaries decisions;
-    private final AgentSkills skills;
-    private final MemoryModel model;
+    private final SceneDelivery delivery;
     private final ObjectMapper json;
     private final EvidenceAssembler assembler;
 
     AgentTurnService(SkillStore store, MemoryTaskInbox tasks, MemoryTraceStore traces,
-                     MemoryDecisionSummaries decisions, AgentSkills skills, MemoryModel model, ObjectMapper json, EvidenceAssembler assembler) {
+                     MemoryDecisionSummaries decisions, SceneDelivery delivery, ObjectMapper json, EvidenceAssembler assembler) {
         this.assembler = assembler;
         this.store = store;
         this.tasks = tasks;
         this.traces = traces;
         this.decisions = decisions;
-        this.skills = skills;
-        this.model = model;
+        this.delivery=delivery;
         this.json = json;
     }
 
     public Object execute(String operation, String auth, String channel, JsonNode body) {
         require(body != null && body.isObject() && store.bytes(body).length <= 32768, "需要 32 KiB 以内的 JSON 对象");
         return switch (operation) {
-            case "begin" -> begin(auth, channel, body);
+            case "begin" -> store.transaction(()->begin(auth, channel, body));
             case "finish" -> store.transaction(() -> finish(auth, body));
             case "status" -> {
                 fields(body, Set.of("turnId", "requestKey"));
                 require(body.has("turnId") != body.has("requestKey"), "提供 turnId 或 requestKey 之一");
                 yield receipt(lookup(auth, body));
             }
-            case "skill" -> {
-                fields(body, Set.of("turnId", "cursor"));
-                require(!body.has("cursor") || body.get("cursor").isIntegralNumber() && body.get("cursor").canConvertToInt(), "游标无效");
-                yield page(lookup(auth, body), body.path("cursor").asInt(0));
-            }
+            case "skill" -> store.transaction(()->{
+                fields(body,Set.of("turnId","targets"));
+                require(body.has("turnId"),"需要 turnId");
+                return delivery.read(lookup(auth,body),body);
+            });
             default -> throw missing();
         };
     }
@@ -116,7 +112,8 @@ public final class AgentTurnService {
     }
 
     private ObjectNode begin(String auth, String channel, JsonNode body) {
-        fields(body, Set.of("requestKey","summary","intent","constraints","rootRequestId","agentType","agentVersion","taskProfile"));
+        fields(body, Set.of("requestKey","summary","intent","constraints","rootRequestId","agentType","agentVersion","taskProfile","delivery"));
+        require("PREVIEW".equals(body.path("delivery").textValue()), "仅支持 PREVIEW 摘要模式");
         String summary = ReportText.input(body.path("summary").textValue(), 240);
         String owner = MemoryAccess.owner(auth);
         String key = requestKey(owner, id(body, "requestKey", UUID.randomUUID().toString()));
@@ -128,20 +125,20 @@ public final class AgentTurnService {
             ReportText.input(constraint.id(),120);
         }
         String digest = hash(body);
-        Turn turn = store.transaction(() -> {
-            var previous = store.get(KEYS, key, 0, String.class);
-            if (previous.isPresent()) {
-                var saved = store.get(TURNS, previous.get(), 0, Turn.class).orElseThrow(AgentTurnService::missing);
-                if (!saved.requestHash().equals(digest)) throw conflict();
-                return saved;
-            }
+        Turn turn;
+        var previous = store.get(KEYS, key, 0, String.class);
+        if (previous.isPresent()) {
+            var saved = store.get(TURNS, previous.get(), 0, Turn.class).orElseThrow(AgentTurnService::missing);
+            if (!saved.requestHash().equals(digest)) throw conflict();
+            turn=saved;
+        } else {
             String tid = "turn." + UUID.randomUUID();
             var task = new MemoryTaskContext(1, tid, intent, new MemoryTaskContext.Task(summary, null), constraints);
             String context = tasks.accept(auth, task).taskContextId();
             String root = id(body, "rootRequestId", tid);
             Turn opened = new Turn(tid, owner, channel, context, root, intent,
                     id(body, "agentType", "unknown"), id(body, "agentVersion", "unknown"), digest,
-                    Instant.now(), "PENDING", null, null, null, null, null);
+                    Instant.now(), "PENDING", null, null, null, null, null, true);
             var data = json.createObjectNode().put("taskContextId", context);
             if (body.has("taskProfile")) {
                 var profile = body.get("taskProfile");
@@ -152,54 +149,24 @@ public final class AgentTurnService {
             event(auth, opened, 1, MemoryTrace.Type.TASK_STARTED, data);
             store.save(KEYS, key, 0, tid);
             store.save(TURNS, tid, 0, opened, "OPEN");
-            return opened;
-        });
-
-        // 网络调用不持有收件事务锁。并发重试只采用首份落库的匹配结果。
-        if ("PENDING".equals(turn.decision()) && turn.finished() == null) {
-            var match = match(turn, summary);
-            turn = store.transaction(() -> {
-                Turn current = store.get(TURNS, match.id(), 0, Turn.class).orElseThrow(AgentTurnService::missing);
-                if (current.finished() != null || !"PENDING".equals(current.decision())) return current;
-                store.save(TURNS, match.id(), 0, match, "OPEN");
-                return match;
-            });
+            turn=opened;
         }
-        return turn.skill() == null ? receipt(turn) : page(turn, 0);
+
+        if(turn.finished()!=null)return receipt(turn);
+        ObjectNode overview=delivery.begin(turn,summary);
+        if("PENDING".equals(turn.decision())){
+            boolean empty=overview.get("items").isEmpty();
+            turn=turn.match(empty?"NO_MATCH":"MATCH",delivery.session(turn.id()).representative());
+            store.save(TURNS,turn.id(),0,turn,"OPEN");
+        }
+        return receipt(turn).setAll(overview);
     }
 
-    private Turn match(Turn turn, String summary) {
-        var catalog = skills.catalog();
-        if (catalog.isEmpty()) return turn.match("NO_MATCH", null);
-        try {
-            String type = catalog.stream().anyMatch(v -> v.id().equals(turn.intent())) ?
-                    turn.intent() : model.match(summary, catalog);
-            return catalog.stream().filter(v -> v.id().equals(type)).findFirst()
-                    .map(v -> turn.match("MATCH", new AgentSkills.Ref(v.id(), v.version())))
-                    .orElseGet(() -> turn.match("NO_MATCH", null));
-        } catch (RestClientException | IllegalArgumentException ex) {
-            return turn.match("UNAVAILABLE", null);
-        }
-    }
-
-    private ObjectNode page(Turn turn, int cursor) {
-        if (turn.skill() == null) throw missing();
-        String text = skills.published(turn.skill().id(), turn.skill().version()).content();
-        require(cursor >= 0 && cursor < text.length() && !Character.isLowSurrogate(text.charAt(cursor)), "游标无效");
-        int end = cursor, bytes = 0;
-        while (end < text.length()) {
-            int cp = text.codePointAt(end);
-            bytes += cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
-            if (bytes > 2048) break;
-            end += Character.charCount(cp);
-        }
-        var result = receipt(turn).put("guidance", text.substring(cursor, end)).put("complete", end == text.length());
-        if (end < text.length()) result.put("nextCursor", end);
-        return result;
-    }
+    static final String READS="turn-skill-read";
+    record ReadCounts(int firstPages,int continuations) {}
 
     private ObjectNode finish(String auth, JsonNode body) {
-        fields(body, Set.of("turnId","status","outcome","action","basis","decisions","adoption","verification","calls"));
+        fields(body, Set.of("turnId","status","outcome","action","basis","decisions","adoptions","verification","calls"));
         Turn turn = lookup(auth, body);
         String digest = hash(body);
         if (turn.finished() != null) {
@@ -209,13 +176,10 @@ public final class AgentTurnService {
         String status = id(body, "status", "");
         require(STATES.contains(status), "无效的运行状态");
         String outcome = ReportText.input(body.path("outcome").textValue(), 160);
-        String usage = id(body, "adoption", "UNKNOWN");
-        require(USAGE.contains(usage), "无效的采用状态");
-        if (turn.skill() == null) {
-            require(Set.of("UNKNOWN","NOT_OFFERED").contains(usage), "本轮未返回 Skill");
-            usage = "NOT_OFFERED";
-        } else require(!usage.equals("NOT_OFFERED"), "本轮已返回 Skill");
-
+        var session=delivery.finish(turn.id(),body);
+        var usageValues=session.adoptions().values();
+        String usage=session.representative()==null?"NOT_OFFERED":usageValues.contains("APPLIED")?"APPLIED":
+                usageValues.contains("PARTIAL")?"PARTIAL":usageValues.contains("SKIPPED")?"SKIPPED":"UNKNOWN";
         int seq = 2;
         Set<String> calls = new HashSet<>();
         if (body.has("calls")) {
@@ -261,8 +225,8 @@ public final class AgentTurnService {
             decisions.accept(auth, report);
         }
         Turn saved = new Turn(turn.id(), turn.owner(), turn.channel(), turn.context(), turn.root(), turn.intent(),
-                turn.agentType(), turn.agentVersion(), turn.requestHash(), turn.opened(), turn.decision(), turn.skill(),
-                digest, status, usage, Instant.now());
+                turn.agentType(), turn.agentVersion(), turn.requestHash(), turn.opened(), turn.decision(), session.representative(),
+                digest, status, usage, Instant.now(), turn.preview());
         store.save(TURNS, saved.id(), 0, saved, "RECEIVED");
         require(!assembler.get(saved.id()).reasons().contains("INVALID_LINK"), "决策引用的工具调用不存在或不唯一");
         return receipt(saved);
@@ -286,9 +250,12 @@ public final class AgentTurnService {
     private ObjectNode receipt(Turn t) {
         var result = json.createObjectNode().put("turnId",t.id()).put("taskContextId",t.context())
                 .put("receipt",t.finished() == null ? "OPEN" : "RECEIVED").put("decision",t.decision());
-        if (t.skill() != null) result.set("skill",json.valueToTree(t.skill()));
+        if (t.preview()) result.put("delivery","PREVIEW");
+
         if (t.finished() != null) {
             var sample = assembler.get(t.id());
+            store.get(SceneDelivery.CATEGORY,t.id(),0,SceneDelivery.Session.class)
+                    .ifPresent(state->result.set("adoptions",json.valueToTree(state.adoptions())));
             result.put("status",t.status()).put("adoption",t.adoption()).put("coverage",sample.completeness())
                     .put("verification",sample.verdict()).put("extractable",sample.omission()==null && sample.positive() && !sample.decisions().isEmpty());
             result.set("missingEvidence",json.valueToTree(sample.reasons()));
@@ -299,7 +266,7 @@ public final class AgentTurnService {
     private static ResponseStatusException conflict() {
         return new ResponseStatusException(HttpStatus.CONFLICT,"同一请求键或轮次已有不同内容");
     }
-    private static ResponseStatusException missing() {
+    static ResponseStatusException missing() {
         return new ResponseStatusException(HttpStatus.NOT_FOUND,"轮次或绑定的 Skill 不可用");
     }
 }

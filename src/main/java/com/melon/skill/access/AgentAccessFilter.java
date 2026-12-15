@@ -39,6 +39,7 @@ public final class AgentAccessFilter extends OncePerRequestFilter {
         String path = request.getServletPath();
         if (path.isEmpty()) path = request.getRequestURI().substring(request.getContextPath().length());
         boolean mcp = path.equals("/mcp");
+        if (mcp || path.startsWith("/v1/")) response.setHeader("Cache-Control","no-store");
         String origin = request.getHeader("Origin");
         if (mcp && origin != null && !origins.contains(origin)) {
             response.sendError(403);

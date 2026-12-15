@@ -92,3 +92,67 @@ dialog pre { background: #edf0e6; padding: 14px; border-radius: 8px; white-space
   th, td { padding: 12px; }
   .memory-lookup { margin-left: 0; }
 }
+
+.git-page, .git-list, .git-page label { display:grid; gap:12px; min-width:0; }
+.git-page > *, .git-list > *, .git-source > * { min-width:0; }
+.git-source { display:grid; grid-template-columns:minmax(200px,3fr) 1fr 1fr auto; gap:12px; align-items:end; padding:20px; }
+.git-page label { font-size:13px; gap:6px; color:#475144; }
+.git-page input:not([type=checkbox]) { width:100%; min-width:0; }
+.git-page input[type=checkbox] { accent-color:#3e5836; width:16px; height:16px; }
+.git-page .controls input[type=search] { max-width:200px; margin-left:auto; }
+.git-page .controls { margin:0; padding:10px 0; }
+.git-page summary { cursor:pointer; font-weight:600; color:#3e5836; overflow-wrap:anywhere; }
+.git-page label, .git-item[open] > * + *, .git-batch button { margin-top:9px; }
+.git-page textarea { min-height:92px; font:inherit; }
+.git-batch { padding:16px; }
+.git-title { min-width:230px; max-width:450px; overflow-wrap:anywhere; }
+.git-page td:nth-child(3) { min-width:160px; }
+.git-page td:nth-child(4) { min-width:115px; }
+.git-page .sub, .git-page p { line-height:1.55; overflow-wrap:anywhere; }
+.scenario-summary { max-width:30ch; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.inline-error { color:#963a33; overflow-wrap:anywhere; }
+.inline-error:empty { display:none; }
+@media(max-width:1000px) { .git-source { grid-template-columns:1fr 1fr; } .git-source label:first-child { grid-column:1 / -1; } }
+@media(max-width:640px) { .git-source { grid-template-columns:minmax(0,1fr); } .git-page .controls input[type=search] { margin-left:0; } }
+
+.git-page .asset-choice { display:flex; align-items:center; gap:8px; overflow-wrap:anywhere; }
+.state-revoked { background:#f2e2df; color:#7c3c35; }
+.skill-list input[type=checkbox], .check-line input[type=checkbox] { accent-color:#3e5836; width:16px; height:16px; flex-shrink:0; cursor:pointer; }
+.skill-list tr:has(input:checked) td { background:#f0f5e8; }
+.skill-list button:disabled { cursor:default; }
+.selection-count { margin-left:auto; color:#475144; font-size:14px; }
+.batch-draft { border-top:1px solid #d4d9ca; padding-top:12px; overflow-wrap:anywhere; }
+.batch-errors, #notice { white-space:pre-line; }
+
+/* Scene directory */
+.scene-layout {display:grid;grid-template-columns:minmax(200px,28%) minmax(0,1fr);gap:16px;align-items:start}
+.scene-tree,.scene-body {padding:18px;overflow-wrap:anywhere}
+.scene-tree button {display:block;white-space:normal;width:100%;text-align:left;border:0;background:none;margin-bottom:3px}
+.scene-tree button:hover,.scene-tree button[aria-current] {background:#e4eedb;color:#314f30}
+.scene-body h2 {font-size:20px;margin-bottom:10px}
+.scene-body p {line-height:1.7;margin:8px 0 18px;white-space:pre-line}
+.scene-options {display:grid;gap:10px;margin:12px 0}
+.scene-options label,.scene-row {display:flex;align-items:center;gap:8px;font-size:14px;overflow-wrap:anywhere}
+.scene-options label:has(select),.scene-options label:has(textarea),.scene-options label:has(input:not([type=checkbox])) {display:grid;grid-template-columns:1fr}
+.scene-options :is(input,textarea,select) {min-width:0;max-width:100%}
+.scene-options input[type=checkbox] {width:auto;accent-color:#3e5836}
+.scene-options [hidden]{display:none}
+.scene-options .picker {max-height:40vh;overflow:auto}
+.scene-options .picker label {padding:9px 0;border-top:1px solid #e7e9e0}
+.scene-body .surface{box-shadow:none}
+@media(max-width:960px){.scene-layout{grid-template-columns:1fr}}
+
+.scene-body th:first-child,.scene-body td:first-child{min-width:156px;width:26%}
+.scene-body td:last-child{min-width:105px}
+.scene-body .sub {line-height:1.6}
+#dialog-content .scene-options label:has(input[type=checkbox]){display:flex;align-items:center}
+#dialog-content .scene-options input[type=checkbox] {width:16px;height:16px;flex-shrink:0}
+.scene-options .picker label{flex-wrap:wrap;overflow-wrap:anywhere}
+.scene-options .picker small{flex-basis:100%;line-height:1.6}
+.scene-tree button[aria-current]{box-shadow:inset 3px 0 #78955e}
+@media(max-width:650px) {
+  .scene-body :is(table,tbody,tr,td){display:block;width:100%}
+  .scene-body thead{display:none}
+  .scene-body td,.scene-body td:first-child{min-width:0;width:100%;padding:6px 12px;border:0}
+  .scene-body tr{padding:7px 0;border-bottom:1px solid #dce0d6}
+}

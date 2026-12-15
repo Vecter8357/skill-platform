@@ -1,0 +1,253 @@
+{
+  "untriggered": 0,
+  "missed": 0,
+  "observations": [
+    {
+      "firstPages": 1,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 1,
+      "continuations": 1,
+      "adoption": "UNKNOWN",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 1,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 1,
+      "continuations": 1,
+      "adoption": "UNKNOWN",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 2,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 2,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 1,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 3,
+      "continuations": 1,
+      "adoption": "UNKNOWN",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 1,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 3,
+      "continuations": 1,
+      "adoption": "UNKNOWN",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 1,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 4,
+      "continuations": 1,
+      "adoption": "UNKNOWN",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 1,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 4,
+      "continuations": 1,
+      "adoption": "UNKNOWN",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 5,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 5,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 6,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 6,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 7,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 7,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 1,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 8,
+      "continuations": 1,
+      "adoption": "UNKNOWN",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 1,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 8,
+      "continuations": 1,
+      "adoption": "UNKNOWN",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 9,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 9,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 10,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 10,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 1,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 11,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 2,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 11,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 2,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "Python",
+      "beginBytes": 0,
+      "case": 12,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 3,
+      "triggered": true
+    },
+    {
+      "firstPages": 0,
+      "channel": "MCP",
+      "beginBytes": 0,
+      "case": 12,
+      "continuations": 0,
+      "adoption": "SKIPPED",
+      "version": 3,
+      "triggered": true
+    }
+  ],
+  "falseReads": 0,
+  "protocol": "v1",
+  "mode": "interactive",
+  "host": "Codex desktop · single session",
+  "model": "GPT-6",
+  "runDate": "2026-12-14",
+  "scope": "Synthetic cases, one assisted decision set, two real transports. No independent agent activation or business adoption measured."
+}

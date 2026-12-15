@@ -247,37 +247,6 @@ def query_platform(route, payload=None, token=None, timeout=15):
     return 0
 
 
-def list_skills(argv):
-    parser = argparse.ArgumentParser(description="列出已发布的 Agent Skill")
-    parser.add_argument("--intent", help="按任务类型精确过滤")
-    args = parser.parse_args(argv)
-    skills = request_json(f"{configured_url()}/skills", time.monotonic() + 15, token=reader_token())
-    if not isinstance(skills, list):
-        raise ValueError("平台未返回 Skill 列表")
-    print(json.dumps([skill for skill in skills if args.intent is None or skill["taskType"] == args.intent]))
-    return 0
-
-
-def skill_info(argv):
-    parser = argparse.ArgumentParser(description="读取指定 Skill 版本的 Markdown 内容及元数据")
-    parser.add_argument("skill_id")
-    parser.add_argument("version", type=positive_int)
-    args = parser.parse_args(argv)
-    return query_platform(f"/skills/{quote(args.skill_id, safe='')}/versions/{args.version}", token=reader_token())
-
-
-def match_skills(argv):
-    parser = argparse.ArgumentParser(description="按任务类型或描述匹配已发布的 Skill")
-    parser.add_argument("intent", nargs="?")
-    parser.add_argument("--query", help="任务描述")
-    parser.add_argument("--task-context-id", help="使用已上报的任务描述")
-    args = parser.parse_args(argv)
-    if not any((args.intent, args.query, args.task_context_id)):
-        parser.error("请提供任务类型、任务描述或任务上下文 ID")
-    payload = {"intent": args.intent, "query": args.query, "taskContextId": args.task_context_id}
-    return query_platform("/skills/match", payload, reader_token(), timeout=60)
-
-
 def report_task(argv):
     return submit_report(argv, "/events/task-context", validate_task_report, "上报本轮脱敏任务描述与结构化约束")
 
@@ -662,10 +631,10 @@ def flush_outbox(queue, seconds=2):
 
 TURN_COMMANDS = {"begin-turn": "begin", "finish-turn": "finish", "turn-status": "status", "read-skill": "skill"}
 TURN_FIELDS = {
-    "begin": {"requestKey", "summary", "intent", "rootRequestId", "agentType", "agentVersion", "constraints", "taskProfile"},
-    "finish": {"turnId", "status", "outcome", "action", "basis", "adoption", "decisions", "verification", "calls"},
+    "begin": {"requestKey", "summary", "intent", "rootRequestId", "agentType", "agentVersion", "constraints", "taskProfile", "delivery"},
+    "finish": {"turnId", "status", "outcome", "action", "basis", "adoptions", "decisions", "verification", "calls"},
     "status": {"turnId", "requestKey"},
-    "skill": {"turnId", "cursor"},
+    "skill": {"turnId", "targets"},
 }
 PRIVATE_TEXT = re.compile(r"(?i)\bBearer\s+\S+|(?:password|passwd|token|api[_-]?key|密码|密钥)\s*[:=：]\s*\S+"
                           r"|\bsk-[\w-]{12,}|[\w.%+-]+@[\w.-]+\.[a-z]{2,}|(?<!\d)1[3-9]\d{9}(?!\d)"
@@ -683,7 +652,9 @@ def validate_short_turn(operation, data):
         if name in data and not identifier(data[name]):
             raise ValueError("无效的宿主或业务根标识")
     if operation == "begin":
-        data.setdefault("requestKey", "request-" + os.urandom(16).hex())
+        if data.get("delivery") != "PREVIEW":
+            raise ValueError("仅支持 PREVIEW 摘要模式")
+        data.setdefault("requestKey", "request-" + "-".join(os.urandom(4).hex() for _ in range(4)))
         validate_task_report({"schemaVersion": 1, "intent": data.get("intent", "agent-task"),
                               "reportId": data["requestKey"], "task": {"summary": data.get("summary")},
                               "constraints": data.get("constraints", [])})
@@ -706,8 +677,12 @@ def validate_short_turn(operation, data):
         if "decisions" in data:
             validate_decision_report({"schemaVersion": 1, "taskContextId": data.get("turnId"), "reportId": "short",
                                       "decisions": data["decisions"], "outcome": data["outcome"]})
-        if data.get("adoption", "UNKNOWN") not in ("APPLIED", "PARTIAL", "SKIPPED", "UNKNOWN", "NOT_OFFERED"):
-            raise ValueError("无效的采用状态")
+        if not isinstance(data.get("adoptions", []), list):
+            raise ValueError("adoptions 应为数组")
+        for entry in data.get("adoptions", []):
+            only(entry, "ref adoption")
+            if not identifier(entry.get("ref")) or entry.get("adoption") not in ("APPLIED", "PARTIAL", "SKIPPED", "UNKNOWN"):
+                raise ValueError("无效的成员采用反馈")
         calls = set()
         for item in data.get("calls", []):
             only(item, "toolCallId capabilityId capabilityVersion successful observation respondsTo")
@@ -737,8 +712,24 @@ def validate_short_turn(operation, data):
         raise ValueError("请指定 turnId 或 requestKey")
     if operation == "status" and not identifier(data.get("turnId", data.get("requestKey"))):
         raise ValueError("查询标识无效")
-    if operation == "skill" and (type(data.get("cursor", 0)) is not int or data.get("cursor", 0) < 0):
-        raise ValueError("游标无效")
+    if operation == "skill":
+        targets = data.get("targets")
+        if not isinstance(targets, list) or not 1 <= len(targets) <= 32:
+            raise ValueError("需要 1 至 32 个读取目标")
+        for item in targets:
+            only(item, "ref cursor file onlyIds")
+            if not identifier(item.get("ref")) or type(item.get("cursor", 0)) is not int or item.get("cursor", 0) < 0:
+                raise ValueError("引用或游标无效")
+            if "file" in item:
+                path = item["file"]
+                if (not isinstance(path, str) or not 0 < len(path) <= 1024 or "\\" in path or ":" in path
+                        or any(part in ("", ".", "..", ".git") for part in path.split("/"))):
+                    raise ValueError("附件必须使用清单中的相对路径")
+            if "onlyIds" in item:
+                ids = item["onlyIds"]
+                if (not isinstance(ids, list) or not 1 <= len(ids) <= 32
+                        or not all(isinstance(i, str) and re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", i) for i in ids)):
+                    raise ValueError("限定范围无效")
 
     def check_scalars(item):
         if isinstance(item, (dict, list, tuple)):
@@ -747,10 +738,11 @@ def validate_short_turn(operation, data):
             raise ValueError("上报文本含敏感信息，请先脱敏")
 
     for name, value in data.items():
-        if name in ("calls", "decisions", "constraints"):
+        if name in ("calls", "decisions", "constraints", "adoptions", "targets"):
             for row in value:
-                for scalar in row.values():
-                    check_scalars(scalar)
+                for key, scalar in row.items():
+                    if key != "onlyIds":
+                        check_scalars(scalar)
         elif name in ("taskProfile", "verification"):
             for field, scalar in value.items():
                 if field == "checks":
@@ -801,8 +793,7 @@ def short_turn(argv):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    commands = {"list-skills": list_skills, "skill-info": skill_info, "match-skills": match_skills,
-                "report-task": report_task, "report-decision": report_decision,
+    commands = {"report-task": report_task, "report-decision": report_decision,
                 "report-turn": report_turn, "host-trace": host_trace}
     if not argv or argv == ["--help"] or argv == ["-h"]:
         print("用法: python run_skill.py <命令> [参数]\n"
