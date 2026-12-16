@@ -42,6 +42,8 @@ Python 入口在本文件同目录。使用 `python -X utf8 run_skill.py 命令`
 5. **按需读取。** 对通过的条目调用 `skill_read` 或 `read-skill`，传 `{"turnId":"本轮标识","targets":[{"ref":"本轮返回的引用"}]}`。单次选 1 至 32 个目标，按 `results[].ref` 核对结果。GROUP 只返回直接下级 `items`，逐层重复判断。SKILL 才返回正文 `guidance`。同一 ID 与版本去重，任意一条完整路径通过即可。若有 `nextRef` 且仍需更多候选，把它当新 ref 取同层下一页。正文 `complete=false` 时用原 ref 加 `cursor=nextCursor` 续读。正文首页返回附件清单后，仅按需用目标的 `file` 字段读取清单中的相对路径，并按同一 `file` 与游标续读。核对 ID 和版本，读完整后再决定采用，失效立即停止。
 6. **分别反馈。** 结束时可提交 `adoptions` 数组，每个已评估的 SKILL 只填一次 `{"ref":"实际成员引用","adoption":"SKIPPED"}`，状态为 APPLIED、PARTIAL、SKIPPED 或 UNKNOWN。不对 GROUP 填采用反馈，不能声称采用未读正文。未出现成员时可省略。不得将收到摘要、读取正文与实际采用混为一谈。
 
+7. **检索与分页。** 平台启用 active 检索时，当前层首批最多返回 6 个合法条目，余下条目通过 `nextRef` 按同一目录快照继续读取。平台会结合原文、中文字符片段、英文词项和受控的中英文查询概念排序，必要时使用语义召回和精排。shadow 或检索服务不可用时仍返回原协议目录顺序，权限、撤销、禁用和 `onlyIds` 校验始终优先。Agent 仍须按本地场景判断逐项核对，排序命中不代表适用或授权。
+
 <!-- usage-scenario:v1:end -->
 
 ## 2. 查阅和执行

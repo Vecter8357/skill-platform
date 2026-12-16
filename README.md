@@ -1,5 +1,5 @@
 # Skill Platform
-[V1 可选场景组](docs/skill-scenario-groups.md) · [安装提示词](docs/InstallationPrompt.md) · [Git 导入及场景配置](docs/git-import-check/implementation.md) · [原方案与验收用例](docs/git-import-check/README.md)
+[V1 可选场景组](docs/skill-scenario-groups.md) · [一句话安装](docs/InstallationPrompt.md) · [Git 导入及场景配置](docs/git-import-check/implementation.md) · [原方案与验收用例](docs/git-import-check/README.md)
 
 ***本项目奔着蒸馏模型加蒸馏人类的方向去的（笑话），实际只是为了如何让智障模型稍微聪明点的方向***
 - Skill Platform 从通过业务校验的成功任务中自动学习经验，离线归纳模型如何选择工具、传入参数、安排执行顺序和验证结果。经验经回放验证与人工审核后发布，外部 Agent 可按任务检索并复用。平台也支持发布、匹配和执行可复用的 Skill。
@@ -11,6 +11,16 @@
 第一阶段已实现 [P0-A、P0-B 和 P1](docs/stage-one.md)。四份改造设计依次覆盖 [P0 采集与验收](docs/skill-reuse-p0.md)、[P1 规则归纳](docs/skill-reuse-p1.md)、[P2 检索与使用](docs/skill-reuse-p2.md)、[P3 评估与回滚](docs/skill-reuse-p3.md)。P2 和 P3 留待试点数据分析。
 
 [两条独立接入路径](docs/agent-channels.md)区分现有实测能力和改造目标。[宿主兼容与验收](docs/agent-hosts.md)列出 TRAE、WorkBuddy、dsh、Pi、Claude 和 Cursor 的上报条件。
+
+## 一句话安装接入 Skill
+
+把下面这句话发给要接入平台的 Agent。
+
+```text
+请在 GitHub 仓库 Vecter8357/skill-platform（main）中查找并读取 agent_install_skill.md，按说明为当前 Agent 安装、配置并验证接入 Skill。
+```
+
+如果 Agent 无法搜索仓库，可用[带文件直链的提示词](docs/InstallationPrompt.md#通过直链安装)。
 
 ## 启动
 

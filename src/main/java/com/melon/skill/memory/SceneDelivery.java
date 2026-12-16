@@ -4,6 +4,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.melon.skill.storage.SkillStore;
+import com.melon.skill.config.KnowledgeSettings;
+import com.melon.skill.retrieval.LexicalRetriever;
+import com.melon.skill.retrieval.QueryUnderstanding;
+import com.melon.skill.retrieval.VectorIndex;
+import com.melon.skill.retrieval.RankFusion;
+import com.melon.skill.retrieval.EmbeddingProvider;
+import com.melon.skill.retrieval.Reranker;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -18,17 +25,30 @@ import static com.melon.skill.support.Checks.require;
 @ConditionalOnProperty(prefix="skill-platform.memory",name="enabled",havingValue="true")
 final class SceneDelivery {
     static final String CATEGORY="turn-directory";
-    static final int PAGE=20;
+    static final int LEGACY_PAGE=20;
+    static final int PAGE=LEGACY_PAGE;
     private final SceneDirectory directory;
     private final AgentSkills skills;
     private final SkillStore store;
     private final ObjectMapper json;
+    private final KnowledgeSettings knowledge;
+    private final LexicalRetriever lexical;
+    private final VectorIndex vectors;
+    private final EmbeddingProvider embeddings;
+    private final Reranker reranker;
 
-    SceneDelivery(SceneDirectory directory, AgentSkills skills,SkillStore store,ObjectMapper json) {
+    SceneDelivery(SceneDirectory directory, AgentSkills skills,SkillStore store,ObjectMapper json,
+                  KnowledgeSettings knowledge, LexicalRetriever lexical, VectorIndex vectors,
+                  EmbeddingProvider embeddings, Reranker reranker) {
         this.directory=directory;
         this.skills=skills;
         this.store=store;
         this.json=json;
+        this.knowledge=knowledge;
+        this.lexical=lexical;
+        this.vectors=vectors;
+        this.embeddings=embeddings;
+        this.reranker=reranker;
     }
 
     // GROUP/ROOT 的 offset 为下一页起点。onlyIds 绑定从上层继承的可见范围。
@@ -55,12 +75,17 @@ final class SceneDelivery {
     Session session(String turnId) {
         return store.get(CATEGORY,turnId,0,Session.class).orElseThrow(AgentTurnService::missing);
     }
+
+    int candidateCount() {
+        return skills.catalog().size();
+    }
     private void persist(String id,Session s) {
         store.save(CATEGORY,id,0,s);
         store.save(AgentTurnService.READS,id,0,new AgentTurnService.ReadCounts(s.first.size(),s.pages.size()));
     }
 
-    private Session create(String intent,String summary) {
+    Session prepare(String intent,String summary,QueryUnderstanding query,float[] queryVector,
+                    boolean allowRerank,String requestId,String turnId) {
         var release=directory.active();
         var positions=release.tree().members();
         var latest=new TreeMap<String,AgentSkills.View>();
@@ -72,20 +97,43 @@ final class SceneDelivery {
             var v=skills.version(p.id(),p.version());
             if(v.status()==AgentSkills.Status.PUBLISHED) latest.put(p.id(),v.skill());
         }
-        var terms=Arrays.stream(summary.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+"))
-                .filter(w->!w.isBlank()).toList();
-        var catalog=latest.values().stream().filter(v->v.usageScenario()!=null&&!v.usageScenario().isBlank())
-                .sorted(Comparator.comparingInt(v->{
-                    if(v.id().equals(intent)) return -1;
-                    String text=(v.id()+" "+v.description()).toLowerCase(Locale.ROOT);
-                    return terms.stream().anyMatch(text::contains)?0:1;
-                })).map(v->new AgentSkills.Ref(v.id(),v.version())).toList();
-        return new Session(release.version(),catalog,new LinkedHashMap<>(),new HashSet<>(),new HashSet<>(),
+        var visible = latest.values().stream().filter(v->v.usageScenario()!=null&&!v.usageScenario().isBlank()).toList();
+        List<AgentSkills.View> lexicalOrder = knowledge.isEnabled()
+                ? lexical.rank(visible, summary, query == null ? QueryUnderstanding.empty() : query)
+                : visible.stream().sorted(Comparator.comparing(AgentSkills.View::id)).toList();
+        List<AgentSkills.View> stableOrder = visible.stream().sorted(Comparator.comparing(AgentSkills.View::id)).toList();
+        List<AgentSkills.View> ordered = visible.size() <= knowledge.getResultLimit() ? stableOrder
+                : knowledge.isActive() ? lexicalOrder
+                : visible.stream().sorted(Comparator.comparing(AgentSkills.View::id)).toList();
+        if (knowledge.isEnabled() && queryVector != null && visible.size() > knowledge.getResultLimit()) {
+                var semanticScores = vectors.rank(visible, queryVector, knowledge.getEmbeddingRevision());
+                var semantic = visible.stream().sorted(Comparator.<AgentSkills.View>comparingDouble(v ->
+                        -semanticScores.getOrDefault(v.id()+"\u0000"+v.version(),0d)).thenComparing(AgentSkills.View::id)).toList();
+                ordered = RankFusion.fuse(lexicalOrder, semantic, knowledge.getRanking().getLexicalWeight(),
+                        knowledge.getRanking().getSemanticWeight(), knowledge.getRanking().getRrfK());
+                if (allowRerank) ordered = reranker.rerank(summary, ordered, requestId, turnId);
+                if (!knowledge.isActive()) ordered = visible.stream().sorted(Comparator.comparing(AgentSkills.View::id)).toList();
+        }
+        var catalog=ordered.stream().sorted(Comparator.<AgentSkills.View>comparingInt(v -> v.id().equals(intent) ? 0 : 1)
+                .thenComparing(AgentSkills.View::id)).map(v->new AgentSkills.Ref(v.id(),v.version())).toList();
+        var prepared=new Session(release.version(),catalog,new LinkedHashMap<>(),new HashSet<>(),new HashSet<>(),
                 new HashSet<>(),new HashMap<>(),new HashMap<>());
+        store.save(CATEGORY,turnId,0,prepared);
+        return prepared;
     }
 
-    ObjectNode begin(AgentTurnService.Turn turn,String summary) {
-        var s="PENDING".equals(turn.decision())?create(turn.intent(),summary):session(turn.id());
+    Session prepare(String intent,String summary,QueryUnderstanding query,boolean allowRerank,
+                    String requestId,String turnId) {
+        float[] vector = null;
+        if (knowledge.isEnabled() && summary != null && !summary.isBlank()) {
+            var values = embeddings.embed(List.of(summary), requestId, turnId, "online-retrieval");
+            if (!values.isEmpty()) vector = values.getFirst();
+        }
+        return prepare(intent, summary, query, vector, allowRerank, requestId, turnId);
+    }
+
+    ObjectNode begin(AgentTurnService.Turn turn,Session prepared) {
+        var s="PENDING".equals(turn.decision())?Objects.requireNonNull(prepared):session(turn.id());
         var result=json.createObjectNode();
         var ctx=new Context(s);
         ctx.list(new Node("ROOT","","",s.revision,0,Set.of()),Set.of(),result);
@@ -147,7 +195,8 @@ final class SceneDelivery {
             }
             var items=result.putArray("items");
             int cursor=parent.offset;
-            while(cursor<rows.size()&&items.size()<PAGE){
+            int pageSize = knowledge.isActive() ? Math.max(1, knowledge.getResultLimit()) : LEGACY_PAGE;
+            while(cursor<rows.size()&&items.size()<pageSize){
                 var n=rows.get(cursor++);
                 ObjectNode item;
                 if(n.kind.equals("GROUP")){

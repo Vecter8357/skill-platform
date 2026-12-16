@@ -1,33 +1,214 @@
+# HTTP 服务监听配置
 server:
+  # 绑定地址。默认仅监听本机，外部访问时通过 SKILL_BIND_ADDRESS 覆盖
   address: ${SKILL_BIND_ADDRESS:127.0.0.1}
+  # HTTP 端口
   port: ${SKILL_PORT:8899}
+  # Tomcat Web 容器配置
   tomcat:
+    # Tomcat 线程资源配置
+    threads:
+      # 最大工作线程数。2C2G 建议保持在 24 左右
+      max: ${SKILL_TOMCAT_MAX_THREADS:24}
+      # 启动时预创建的最小空闲线程数
+      min-spare: ${SKILL_TOMCAT_MIN_THREADS:4}
+    # 等待工作线程的连接队列长度
+    accept-count: ${SKILL_TOMCAT_ACCEPT_COUNT:50}
+    # Tomcat 同时保持的最大连接数
+    max-connections: ${SKILL_TOMCAT_MAX_CONNECTIONS:128}
+    # 表单请求最大大小，文件上传由 multipart 配置另行限制
     max-http-form-post-size: 4MB
+# Spring 框架配置
 spring:
+  # Spring 定时任务配置
   task:
+    # 定时调度器配置
     scheduling:
+      # 定时任务线程池大小
       pool:
+        # 定时任务线程数，避免后台任务占满 Web 请求线程
         size: 3
+  # 默认数据源配置
   datasource:
+    # H2 数据库 JDBC 地址
     url: ${SKILL_DB_URL:jdbc:h2:file:./data/skill-platform}
+    # Hikari 数据库连接池
+    hikari:
+      # 连接池最大连接数。应与 2C2G 资源和数据库并发匹配
+      maximum-pool-size: ${SKILL_DB_POOL_MAX:4}
+      # 连接池保持的最小空闲连接数
+      minimum-idle: ${SKILL_DB_POOL_MIN:1}
+      # 获取连接的超时时间，单位毫秒
+      connection-timeout: ${SKILL_DB_CONNECTION_TIMEOUT_MS:3000}
+  # Servlet 请求配置
   servlet:
+    # 文件上传限制配置
     multipart:
+      # 单个上传文件最大大小
       max-file-size: 4MB
+      # 单次 multipart 请求最大大小
       max-request-size: 5MB
+# Skill Platform 业务配置
 skill-platform:
+  # MCP 接入配置
   mcp:
+    # 是否启用 MCP HTTP 入口
     server-enabled: ${SKILL_MCP_SERVER_ENABLED:true}
+    # 允许的 MCP 来源列表，逗号分隔，留空表示不额外限制
     origins: ${SKILL_MCP_ORIGINS:}
+  # Skill Memory 与 Agent 轮次配置
   memory:
+    # 是否启用 Skill Memory、Agent 轮次和管理接口
     enabled: ${SKILL_MEMORY_ENABLED:true}
-    admin-token: ${SKILL_MEMORY_ADMIN_TOKEN:}
+    # 管理员 Bearer Token。生产环境必须通过环境变量设置
+    admin-token: ${SKILL_MEMORY_ADMIN_TOKEN:admin}
+    # Agent Bearer Token 列表，多个值用逗号分隔
     agent-tokens: ${SKILL_AGENT_TOKENS:}
+    # 单次后台归纳最多处理的轨迹条数
     batch-size: ${SKILL_MEMORY_BATCH_SIZE:12}
+    # 轨迹进入可归纳状态前的等待时间
     settle-delay: ${SKILL_MEMORY_SETTLE_DELAY:600s}
+    # 后台归纳定时执行间隔，单位毫秒
     schedule-ms: ${SKILL_MEMORY_BATCH_INTERVAL_MS:86400000}
+    # Skill 归纳模型配置
     model:
-      api-key: ${ZHIPU_API_KEY:}
+      # 归纳模型 API 密钥
+      api-key: ${ZHIPU_API_KEY:${LINSHICHE_API_KEY:}}
+      # 归纳模型名称
       model-name: ${ZHIPU_MODEL_NAME:gpt-6-luna}
+      # 归纳模型温度参数
       temperature: 0.0
+      # 归纳模型兼容 OpenAI 的基础 URL
       base-url: ${ZHIPU_BASE_URL:https://hub.linux.do/v1}
+      # 归纳模型请求超时时间
       timeout: ${ZHIPU_TIMEOUT:600s}
+  # 两类调用统计配置
+  statistics:
+    # 统计展示和日期计算使用的时区
+    timezone: ${SKILL_STATS_TIMEZONE:Asia/Shanghai}
+    # 平台调用明细保留天数
+    detail-retention-days: ${SKILL_STATS_DETAIL_RETENTION_DAYS:7}
+    # 统计聚合数据保留天数
+    aggregate-retention-days: ${SKILL_STATS_AGGREGATE_RETENTION_DAYS:90}
+    # 统计事件批量落库间隔，单位秒
+    flush-interval-seconds: ${SKILL_STATS_FLUSH_INTERVAL_SECONDS:30}
+    # 外部 Agent 调用平台统计配置
+    platform-calls:
+      # 是否采集外部 Agent 到平台的业务调用
+      enabled: ${SKILL_STATS_PLATFORM_CALLS_ENABLED:true}
+    # 平台调用外部模型统计配置
+    external-model-calls:
+      # 是否采集平台发往外部模型的请求尝试
+      enabled: ${SKILL_STATS_EXTERNAL_MODEL_CALLS_ENABLED:true}
+      # 是否启用费用估算。关闭时缺少价格或用量显示未知
+      cost-estimation-enabled: ${SKILL_STATS_COST_ESTIMATION_ENABLED:false}
+# 可选的混合检索配置。enabled=false 时完全沿用旧目录流程
+knowledge:
+  # 是否启用查询理解、向量召回和精排
+  enabled: ${KNOWLEDGE_ENABLED:false}
+  # shadow 只做对照计算，active 才改变目录排序
+  mode: ${KNOWLEDGE_MODE:shadow}
+  # 使用的数据源别名。当前仅实现 default，未知别名会拒绝启动
+  datasource: ${KNOWLEDGE_DATASOURCE:default}
+  # 是否创建向量索引相关表
+  initialize-schema: ${KNOWLEDGE_INITIALIZE_SCHEMA:true}
+  # 后台索引工作线程建议值，2C2G 建议不超过 2
+  workers: ${KNOWLEDGE_WORKERS:2}
+  # 向量模型和索引版本标识，用于版本隔离
+  embedding-revision: ${KNOWLEDGE_EMBEDDING_REVISION:siliconflow-bge-m3-v1}
+  # 词法和语义召回的最大候选数
+  recall-limit: ${KNOWLEDGE_RECALL_LIMIT:30}
+  # 首屏最多返回的候选数
+  result-limit: ${KNOWLEDGE_RESULT_LIMIT:6}
+  # 检索外部模型共享预算配置
+  remote:
+    # 是否允许摘要和受控候选文本发送到外部模型
+    allow-export: ${KNOWLEDGE_ALLOW_EXPORT:false}
+    # 外部模型共享并发上限
+    max-concurrency: ${KNOWLEDGE_MAX_CONCURRENCY:4}
+    # 每轮最多发起的查询理解、向量和精排请求数
+    max-calls-per-turn: ${KNOWLEDGE_MAX_CALLS_PER_TURN:3}
+    # 单轮外部模型累计预算，单位毫秒
+    model-budget-ms: ${KNOWLEDGE_MODEL_BUDGET_MS:1500}
+    # 在线请求重试次数。方案默认不重试
+    retries: ${KNOWLEDGE_RETRIES:0}
+  # Qwen 双语查询理解配置
+  query:
+    # 查询理解服务商标识
+    provider: siliconflow
+    # Qwen Chat Completions 地址
+    url: ${KNOWLEDGE_QUERY_URL:https://api.siliconflow.cn/v1/chat/completions}
+    # 查询理解 API 密钥
+    api-key: ${KNOWLEDGE_QUERY_API_KEY:${GJLD_EMBEDDING:}}
+    # 查询理解模型。保留会话指定的模型占位符
+    model: ${KNOWLEDGE_QUERY_MODEL:Qwen/Qwen3-8B}
+    # 查询提示词版本，用于结果和评测隔离
+    prompt-revision: ${KNOWLEDGE_QUERY_PROMPT_REVISION:bilingual-v1}
+    # 是否启用模型思考输出
+    enable-thinking: false
+    # 是否流式返回。当前适配器要求非流式
+    stream: false
+    # 查询理解采样温度
+    temperature: ${KNOWLEDGE_QUERY_TEMPERATURE:0.1}
+    # 查询理解最大输出 token 数
+    max-tokens: ${KNOWLEDGE_QUERY_MAX_TOKENS:256}
+    # 最多提取的中英文概念组数量
+    max-concepts: ${KNOWLEDGE_QUERY_MAX_CONCEPTS:6}
+    # 查询理解请求超时时间，单位毫秒
+    timeout-ms: ${KNOWLEDGE_QUERY_TIMEOUT_MS:800}
+    # 是否持久化模型输出。方案要求关闭
+    persist-output: false
+  # BGE-M3 向量配置
+  embedding:
+    # Embedding 服务商标识
+    provider: siliconflow
+    # BGE-M3 Embedding 地址
+    url: ${KNOWLEDGE_EMBEDDING_URL:https://api.siliconflow.cn/v1/embeddings}
+    # Embedding API 密钥
+    api-key: ${KNOWLEDGE_EMBEDDING_API_KEY:${GJLD_EMBEDDING:}}
+    # Embedding 模型名称
+    model: ${KNOWLEDGE_EMBEDDING_MODEL:BAAI/bge-m3}
+    # 本地校验的向量维度，BGE-M3 为 1024
+    expected-dimension: ${KNOWLEDGE_EMBEDDING_DIMENSION:1024}
+    # 在线向量请求超时时间，单位毫秒
+    timeout-ms: ${KNOWLEDGE_EMBEDDING_TIMEOUT_MS:800}
+    # 后台索引单批最多提交的文本段数
+    index-batch-size: ${KNOWLEDGE_INDEX_BATCH_SIZE:8}
+    # 后台索引并发度，2C2G 建议为 1
+    index-concurrency: ${KNOWLEDGE_INDEX_CONCURRENCY:1}
+  # Rerank 精排配置
+  rerank:
+    # 精排服务商标识
+    provider: ${KNOWLEDGE_RERANK_PROVIDER:remote}
+    # Rerank API 地址
+    url: ${KNOWLEDGE_RERANK_URL:https://api.siliconflow.cn/v1/rerank}
+    # Rerank API 密钥
+    api-key: ${KNOWLEDGE_RERANK_API_KEY:${GJLD_EMBEDDING:}}
+    # Rerank 模型名称
+    model: ${KNOWLEDGE_RERANK_MODEL:BAAI/bge-reranker-v2-m3}
+    # 精排请求超时时间，单位毫秒
+    timeout-ms: ${KNOWLEDGE_RERANK_TIMEOUT_MS:700}
+    # 是否在结果中返回原始候选文本。方案要求关闭
+    return-documents: false
+  # 词法、语义和 RRF 排序配置
+  ranking:
+    # 词法排序算法
+    lexical: bm25f
+    # 翻译概念相对于原文概念的加权系数
+    translation-boost: ${KNOWLEDGE_TRANSLATION_BOOST:0.8}
+    # 同义概念合并策略
+    concept-merge: max
+    # 多路结果融合算法
+    fusion: weighted-rrf
+    # RRF 的常数 k
+    rrf-k: ${KNOWLEDGE_RRF_K:60}
+    # 词法通道权重
+    lexical-weight: ${KNOWLEDGE_LEXICAL_WEIGHT:0.5}
+    # 语义通道权重
+    semantic-weight: ${KNOWLEDGE_SEMANTIC_WEIGHT:0.5}
+    # 每个 Skill 的文档向量槽位数
+    document-vectors: ${KNOWLEDGE_DOCUMENT_VECTORS:2}
+    # 场景索引版本，用于切换和回滚
+    index-revision: ${KNOWLEDGE_INDEX_REVISION:scene-v1}
+    # 外部模型失败时使用的本地回退策略
+    fallback: original-keyword

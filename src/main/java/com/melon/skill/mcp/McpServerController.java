@@ -11,6 +11,7 @@ import com.melon.skill.memory.MemoryTaskContext;
 import com.melon.skill.memory.MemoryTaskInbox;
 import com.melon.skill.memory.MemoryTrace;
 import com.melon.skill.memory.MemoryTraceStore;
+import com.melon.skill.statistics.StatisticsCollector;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static com.melon.skill.support.Checks.require;
 
@@ -33,19 +35,23 @@ public final class McpServerController {
     private final MemoryTaskInbox tasks;
     private final MemoryTraceStore traces;
     private final MemoryDecisionSummaries decisions;
+    private final StatisticsCollector statistics;
 
     McpServerController(ObjectMapper json, MemoryTaskInbox tasks,
-                        MemoryTraceStore traces, MemoryDecisionSummaries decisions, AgentTurnService turns) {
+                        MemoryTraceStore traces, MemoryDecisionSummaries decisions, AgentTurnService turns,
+                        StatisticsCollector statistics) {
         this.turns = turns;
         this.json = json;
         this.tasks = tasks;
         this.traces = traces;
         this.decisions = decisions;
+        this.statistics = statistics;
     }
 
     @PostMapping(value = "/mcp", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<JsonNode> handle(@RequestBody JsonNode request,
                                     @RequestHeader(name = "Authorization", required = false) String auth) {
+        long started=System.nanoTime();
         if (request == null || !request.isObject()) {
             return ResponseEntity.ok(error(null, -32600, "Invalid JSON-RPC request"));
         }
@@ -54,6 +60,7 @@ public final class McpServerController {
         JsonNode id = request.get("id");
         String method = request.path("method").asText("");
         JsonNode params = request.path("params");
+        String callOutcome = "ERROR";
 
         // JSON-RPC Notification（无 id）返回 202 Accepted
         if (id == null || id.isNull()) {
@@ -67,6 +74,7 @@ public final class McpServerController {
                 case "tools/call" -> toolsCall(params, auth);
                 default -> throw new MethodNotFound(method);
             };
+            callOutcome = "SUCCESS";
             return ResponseEntity.ok(success(id, result));
         } catch (MethodNotFound notFound) {
             return ResponseEntity.ok(error(id, -32601, "Method not found: " + notFound.getMessage()));
@@ -74,6 +82,13 @@ public final class McpServerController {
             return ResponseEntity.ok(error(id, -32602, invalid.getMessage() == null ? "Invalid params" : invalid.getMessage()));
         } catch (Exception failure) {
             return ResponseEntity.ok(error(id, -32603, "Internal error"));
+        } finally {
+            if ("tools/call".equals(method) && id != null && !id.isNull()) {
+                String name = params.path("name").asText("");
+                if (Set.of("turn_begin","turn_finish","turn_status","skill_read").contains(name))
+                    statistics.platform(id.asText(), params.path("arguments").path("turnId").asText(null), "MCP", name,
+                            com.melon.skill.access.MemoryAccess.owner(auth), callOutcome, (System.nanoTime()-started)/1_000_000);
+            }
         }
     }
 

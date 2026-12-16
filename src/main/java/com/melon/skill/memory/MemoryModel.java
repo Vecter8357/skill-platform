@@ -3,6 +3,7 @@ package com.melon.skill.memory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.melon.skill.config.MemoryModelSettings;
 import com.melon.skill.storage.SkillStore;
+import com.melon.skill.statistics.StatisticsCollector;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -28,10 +29,12 @@ final class MemoryModel {
     private final MemoryModelSettings settings;
     private final SkillStore store;
     private final RestClient client;
+    private final StatisticsCollector statistics;
 
-    MemoryModel(MemoryModelSettings settings, SkillStore store) {
+    MemoryModel(MemoryModelSettings settings, SkillStore store, StatisticsCollector statistics) {
         this.settings = settings;
         this.store = store;
+        this.statistics = statistics;
         URI base = URI.create(settings.baseUrl());
         require(Set.of("http", "https").contains(base.getScheme()) && base.getHost() != null
                 && base.getUserInfo() == null && base.getRawQuery() == null && base.getRawFragment() == null
@@ -129,6 +132,8 @@ final class MemoryModel {
             success = true;
             return parsed;
         } finally {
+            statistics.external(null,null,"skill-aggregation",type.getSimpleName(),"zhipu",settings.modelName(),success?"SUCCESS":"ERROR",
+                    (System.nanoTime()-start)/1_000_000,1,null,null,tokens);
             store.save("model-usage",UUID.randomUUID().toString(),0,new Usage(type.getSimpleName(),settings.modelName(),
                     PROMPT,body.length,tokens,(System.nanoTime()-start)/1_000_000,success,Instant.now()));
         }

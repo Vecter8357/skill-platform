@@ -6,6 +6,8 @@ const pages = {
   scenes: ['场景管理', '独立 Skill 直接获取。加入组后，Agent 通过每层使用场景才会读取正文。'],
   git: ['从 Git 导入', '新 Skill 默认使用上游建议，附件默认全选。导入只生成待审核草稿。'],
   overview: ['数据概览', '按轨迹统计收件和验收情况，按业务根标识估算独立任务数。'],
+  'platform-calls': ['调用平台统计', '统计外部 Agent 到达平台的业务请求。'],
+  'external-model-calls': ['平台调用外部模型统计', '统计平台实际发出的模型请求尝试。'],
   memory: ['采集记录', '查看任务描述、宿主轨迹和决策依据。']
 };
 const statuses = {DRAFT: '待发布确认', PUBLISHED: '已发布', REJECTED: '已驳回', REVOKED: '已撤销'};
@@ -196,7 +198,7 @@ async function refresh({selectedDrafts} = {}) {
   select('#page-title').textContent = pages[page][0];
   select('#page-description').textContent = pages[page][1];
   try {
-    const content = page === 'scenes' ? await scenePage() : page === 'git' ? gitPage() : page === 'skills' ? skillList(await api('/skill-admin/versions'), selectedDrafts, await api(scenePath)) : page === 'overview' ? await overviewPage() : await memoryPage();
+    const content = page === 'scenes' ? await scenePage() : page === 'git' ? gitPage() : page === 'skills' ? skillList(await api('/skill-admin/versions'), selectedDrafts, await api(scenePath)) : page === 'overview' ? await overviewPage() : page === 'platform-calls' ? await statisticsPage('platform-calls') : page === 'external-model-calls' ? await statisticsPage('external-model-calls') : await memoryPage();
     if (turn !== generation) return;
     select('#content').replaceChildren(content);
     select('#connection').textContent = '本地服务已连接';
@@ -208,6 +210,14 @@ async function refresh({selectedDrafts} = {}) {
     notice(error.status === 403 ? '请设置管理令牌以查看草稿和上报记录。' : error.message, true);
   }
 }
+
+async function statisticsPage(kind) {
+  const data = await api('/skill-admin/statistics/' + kind);
+  const rows = [['请求总数', data.total]];
+  for (const [key, value] of Object.entries(data.byOutcome || {})) rows.push([key, value]);
+  return table(['指标', '数值'], rows, '暂无统计', '采集到的请求会显示在这里。');
+}
+
 select('#close').addEventListener('click', () => select('#dialog').close());
 select('#refresh').addEventListener('click', refresh);
 select('#authorization').addEventListener('click', () => {

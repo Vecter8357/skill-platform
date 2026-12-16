@@ -6,6 +6,13 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.melon.skill.access.MemoryAccess;
 import com.melon.skill.storage.SkillStore;
 import com.melon.skill.support.Digests;
+import com.melon.skill.statistics.StatisticsCollector;
+import com.melon.skill.retrieval.QueryAnalyzer;
+import com.melon.skill.retrieval.QueryUnderstanding;
+import com.melon.skill.config.KnowledgeSettings;
+import com.melon.skill.retrieval.EmbeddingProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
+import java.util.concurrent.Executor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -14,6 +21,9 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static com.melon.skill.memory.MemoryTaskContext.fields;
 import static com.melon.skill.support.Checks.require;
@@ -42,10 +52,24 @@ public final class AgentTurnService {
     private final SceneDelivery delivery;
     private final ObjectMapper json;
     private final EvidenceAssembler assembler;
+    private final StatisticsCollector statistics;
+    private final QueryAnalyzer analyzer;
+    private final KnowledgeSettings knowledge;
+    private final EmbeddingProvider embeddings;
+    private final Executor remoteExecutor;
+    private final Map<String,CompletableFuture<SceneDelivery.Session>> retrievalInFlight = new ConcurrentHashMap<>();
 
     AgentTurnService(SkillStore store, MemoryTaskInbox tasks, MemoryTraceStore traces,
-                     MemoryDecisionSummaries decisions, SceneDelivery delivery, ObjectMapper json, EvidenceAssembler assembler) {
+                     MemoryDecisionSummaries decisions, SceneDelivery delivery, ObjectMapper json,
+                     EvidenceAssembler assembler, StatisticsCollector statistics, QueryAnalyzer analyzer,
+                     KnowledgeSettings knowledge, EmbeddingProvider embeddings,
+                     @Qualifier("knowledgeRemoteExecutor") Executor remoteExecutor) {
         this.assembler = assembler;
+        this.statistics = statistics;
+        this.analyzer = analyzer;
+        this.knowledge = knowledge;
+        this.embeddings = embeddings;
+        this.remoteExecutor = remoteExecutor;
         this.store = store;
         this.tasks = tasks;
         this.traces = traces;
@@ -56,21 +80,33 @@ public final class AgentTurnService {
 
     public Object execute(String operation, String auth, String channel, JsonNode body) {
         require(body != null && body.isObject() && store.bytes(body).length <= 32768, "需要 32 KiB 以内的 JSON 对象");
-        return switch (operation) {
-            case "begin" -> store.transaction(()->begin(auth, channel, body));
-            case "finish" -> store.transaction(() -> finish(auth, body));
-            case "status" -> {
-                fields(body, Set.of("turnId", "requestKey"));
-                require(body.has("turnId") != body.has("requestKey"), "提供 turnId 或 requestKey 之一");
-                yield receipt(lookup(auth, body));
-            }
-            case "skill" -> store.transaction(()->{
-                fields(body,Set.of("turnId","targets"));
-                require(body.has("turnId"),"需要 turnId");
-                return delivery.read(lookup(auth,body),body);
-            });
-            default -> throw missing();
-        };
+        long started = System.nanoTime();
+        String outcome = "SUCCESS";
+        String requestId = body.path("requestKey").asText(body.path("turnId").asText(null));
+        try {
+            return switch (operation) {
+                case "begin" -> begin(auth, channel, body, requestId);
+                case "finish" -> store.transaction(() -> finish(auth, body));
+                case "status" -> {
+                    fields(body, Set.of("turnId", "requestKey"));
+                    require(body.has("turnId") != body.has("requestKey"), "提供 turnId 或 requestKey 之一");
+                    yield receipt(lookup(auth, body));
+                }
+                case "skill" -> store.transaction(()->{
+                    fields(body,Set.of("turnId","targets"));
+                    require(body.has("turnId"),"需要 turnId");
+                    return delivery.read(lookup(auth,body),body);
+                });
+                default -> throw missing();
+            };
+        } catch (RuntimeException error) {
+            outcome = "ERROR";
+            throw error;
+        } finally {
+            String turnId = body.path("turnId").asText(null);
+            if (!"MCP".equals(channel)) statistics.platform(requestId, turnId, channel, operation,
+                    MemoryAccess.owner(auth), outcome, (System.nanoTime() - started) / 1_000_000);
+        }
     }
 
     private static String id(JsonNode data, String name, String fallback) {
@@ -111,7 +147,7 @@ public final class AgentTurnService {
         return store.get(TURNS, key, 0, Turn.class).filter(t -> t.owner().equals(owner)).orElseThrow(AgentTurnService::missing);
     }
 
-    private ObjectNode begin(String auth, String channel, JsonNode body) {
+    private ObjectNode begin(String auth, String channel, JsonNode body, String requestId) {
         fields(body, Set.of("requestKey","summary","intent","constraints","rootRequestId","agentType","agentVersion","taskProfile","delivery"));
         require("PREVIEW".equals(body.path("delivery").textValue()), "仅支持 PREVIEW 摘要模式");
         String summary = ReportText.input(body.path("summary").textValue(), 240);
@@ -125,12 +161,37 @@ public final class AgentTurnService {
             ReportText.input(constraint.id(),120);
         }
         String digest = hash(body);
-        Turn turn;
+        Turn turn = store.transaction(() -> openTurn(auth,channel,body,summary,owner,key,intent,constraints,digest));
+
+        if(turn.finished()!=null)return receipt(turn);
+        SceneDelivery.Session preparedSession = null;
+        if ("PENDING".equals(turn.decision())) preparedSession = prepared(turn,summary,requestId);
+        final String turnKey = turn.id();
+        final SceneDelivery.Session sessionToCommit = preparedSession;
+        try {
+            return store.transaction(() -> {
+                Turn latest = store.get(TURNS,turnKey,0,Turn.class).orElseThrow(AgentTurnService::missing);
+                if(latest.finished()!=null)return receipt(latest);
+                ObjectNode overview=delivery.begin(latest,sessionToCommit);
+                if("PENDING".equals(latest.decision())){
+                    boolean empty=overview.get("items").isEmpty();
+                    latest=latest.match(empty?"NO_MATCH":"MATCH",delivery.session(latest.id()).representative());
+                    store.save(TURNS,latest.id(),0,latest,"OPEN");
+                }
+                return receipt(latest).setAll(overview);
+            });
+        } finally {
+            retrievalInFlight.remove(turnKey);
+        }
+    }
+
+    private Turn openTurn(String auth,String channel,JsonNode body,String summary,String owner,String key,String intent,
+                         List<MemoryTaskContext.Constraint> constraints,String digest) {
         var previous = store.get(KEYS, key, 0, String.class);
         if (previous.isPresent()) {
             var saved = store.get(TURNS, previous.get(), 0, Turn.class).orElseThrow(AgentTurnService::missing);
             if (!saved.requestHash().equals(digest)) throw conflict();
-            turn=saved;
+            return saved;
         } else {
             String tid = "turn." + UUID.randomUUID();
             var task = new MemoryTaskContext(1, tid, intent, new MemoryTaskContext.Task(summary, null), constraints);
@@ -149,17 +210,30 @@ public final class AgentTurnService {
             event(auth, opened, 1, MemoryTrace.Type.TASK_STARTED, data);
             store.save(KEYS, key, 0, tid);
             store.save(TURNS, tid, 0, opened, "OPEN");
-            turn=opened;
+            return opened;
         }
+    }
 
-        if(turn.finished()!=null)return receipt(turn);
-        ObjectNode overview=delivery.begin(turn,summary);
-        if("PENDING".equals(turn.decision())){
-            boolean empty=overview.get("items").isEmpty();
-            turn=turn.match(empty?"NO_MATCH":"MATCH",delivery.session(turn.id()).representative());
-            store.save(TURNS,turn.id(),0,turn,"OPEN");
-        }
-        return receipt(turn).setAll(overview);
+    private SceneDelivery.Session prepared(Turn turn,String summary,String requestId) {
+        CompletableFuture<SceneDelivery.Session> created=new CompletableFuture<>();
+        CompletableFuture<SceneDelivery.Session> existing=retrievalInFlight.putIfAbsent(turn.id(),created);
+        if(existing!=null)return existing.join();
+        try {
+            var persisted=store.get(SceneDelivery.CATEGORY,turn.id(),0,SceneDelivery.Session.class);
+            if(persisted.isPresent()){created.complete(persisted.get());return persisted.get();}
+            boolean firstAttempt=knowledge.isEnabled()&&delivery.candidateCount()>6&&store.transaction(()->{
+                if(store.get("turn-query-attempt",turn.id(),0,Boolean.class).isPresent())return false;
+                store.save("turn-query-attempt",turn.id(),0,Boolean.TRUE);return true;
+            });
+            QueryUnderstanding query=QueryUnderstanding.empty();float[] vector=null;
+            if(firstAttempt){
+                var queryFuture=CompletableFuture.supplyAsync(()->analyzer.analyze(summary,requestId,turn.id()),remoteExecutor);
+                var vectorFuture=CompletableFuture.supplyAsync(()->embeddings.embed(List.of(summary),requestId,turn.id(),"online-retrieval"),remoteExecutor);
+                query=queryFuture.join();var embedded=vectorFuture.join();if(!embedded.isEmpty())vector=embedded.getFirst();
+            }
+            SceneDelivery.Session value=delivery.prepare(turn.intent(),summary,query,vector,knowledge.isActive()&&firstAttempt,requestId,turn.id());
+            created.complete(value);return value;
+        }catch(RuntimeException error){created.completeExceptionally(error);retrievalInFlight.remove(turn.id(),created);throw error;}
     }
 
     static final String READS="turn-skill-read";

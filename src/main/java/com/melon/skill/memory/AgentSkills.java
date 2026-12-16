@@ -14,6 +14,9 @@ import java.util.ArrayList;
 import java.util.Objects;
 import java.util.UUID;
 import java.time.Instant;
+import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.context.ApplicationEventPublisher;
+import com.melon.skill.retrieval.PublishedSkillEvent;
 
 import static com.melon.skill.support.Checks.require;
 
@@ -21,7 +24,7 @@ import static com.melon.skill.support.Checks.require;
 @Component
 @ConditionalOnProperty(prefix = "skill-platform.memory", name = "enabled", havingValue = "true")
 public final class AgentSkills {
-    static final String CATEGORY = "agent-skill";
+    public static final String CATEGORY = "agent-skill";
     public enum Status { DRAFT, PUBLISHED, REJECTED, REVOKED }
 
     public record View(String id, int version, String taskType, String title, String description, String content,
@@ -37,7 +40,7 @@ public final class AgentSkills {
     record Asset(String path,String sha256,int bytes) {}
     record GitOrigin(String url,String branch,String commit,String path,String blob,String originalName,
                      String dependencies,int otherFiles,List<Asset> files,List<String> required) {}
-    record Version(View skill, Status status, List<Source> sources, GitOrigin git, Integer baseline) {
+    public record Version(View skill, Status status, List<Source> sources, GitOrigin git, Integer baseline) {
         Version(View skill, Status status,List<Source> sources) { this(skill,status,sources,null,null); }
         Version state(Status next) { return new Version(skill,next,sources,git,baseline); }
     }
@@ -45,7 +48,13 @@ public final class AgentSkills {
 
     private final SkillStore store;
     private final EvidenceAssembler assembler;
-    AgentSkills(SkillStore store, EvidenceAssembler assembler) { this.store = store; this.assembler = assembler; }
+    private final ApplicationEventPublisher events;
+    private final AtomicReference<List<View>> publishedCache = new AtomicReference<>();
+    AgentSkills(SkillStore store, EvidenceAssembler assembler, ApplicationEventPublisher events) {
+        this.store = store; this.assembler = assembler; this.events = events;
+    }
+
+    void invalidatePublishedCache() { publishedCache.set(null); }
 
     List<Version> versions() { return store.list(CATEGORY, Version.class); }
 
@@ -211,6 +220,8 @@ public final class AgentSkills {
                 }
             }
             store.save(CATEGORY,id,version,current.state(Status.PUBLISHED),Status.PUBLISHED.name());
+            invalidatePublishedCache();
+            events.publishEvent(new PublishedSkillEvent(current.skill()));
             store.save(DECISIONS,id,version,new Approval(id,version,"APPROVED","管理员确认发布",Instant.now().toString(),
                     details.reviewKey()==null ? null : confirmation.reviewer(),review==null ? null : confirmation.rules(),details.reviewKey()));
             return current.skill();
@@ -233,6 +244,7 @@ public final class AgentSkills {
             checkKey(details.reviewKey(),input.reviewKey());
             var revoked=current.state(Status.REVOKED);
             store.save(CATEGORY,id,number,revoked,Status.REVOKED.name());
+            invalidatePublishedCache();
             store.save("skill-revocation",id,number,new Approval(id,number,"REVOKED",ReportText.input(input.reason(),240),
                     Instant.now().toString(),ReportText.input(input.reviewer(),64),null,details.reviewKey()));
             return revoked;
@@ -246,7 +258,12 @@ public final class AgentSkills {
     }
 
     public List<View> catalog() {
-        return latest(versions().stream().filter(item -> item.status() == Status.PUBLISHED).map(Version::skill).toList());
+        var cached = publishedCache.get();
+        if (cached != null) return cached;
+        var computed = latest(versions().stream().filter(item -> item.status() == Status.PUBLISHED)
+                .map(Version::skill).toList());
+        publishedCache.compareAndSet(null, computed);
+        return publishedCache.get();
     }
 
     private static List<View> latest(List<View> values) {

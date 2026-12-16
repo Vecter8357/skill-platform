@@ -98,6 +98,9 @@ public final class SkillStore {
         }
     }
 
+    /** Exposes the configured local data source to bounded infrastructure components. */
+    public JdbcTemplate jdbc() { return jdbc; }
+
     public <T> T read(byte[] value, Class<T> type) {
         try {
             return json.readValue(value, type);
