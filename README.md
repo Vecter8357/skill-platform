@@ -17,7 +17,7 @@
 把下面这句话发给要接入平台的 Agent。
 
 ```text
-请在 GitHub 仓库 Vecter8357/skill-platform（main）中查找并读取 agent_install_skill.md，按说明为当前 Agent 安装、配置并验证接入 Skill。
+请在 GitHub 仓库 Vecter8357/skill-platform（main）中查找并读取 agent_install_skill.md，按说明为当前 Agent 安装、配置并验证接入 Skill。如果已经存在该skill，请更新最新的技能。
 ```
 
 如果 Agent 无法搜索仓库，可用[带文件直链的提示词](docs/InstallationPrompt.md#通过直链安装)。

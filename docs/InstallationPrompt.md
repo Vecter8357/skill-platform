@@ -3,7 +3,7 @@
 把下面这句话发给要接入平台的 Agent。它会先读取[安装说明](../src/main/外置angent-skill配置/agent_install_skill.md)，再根据宿主环境选择 Python 或 MCP 接入并报告验收结果。
 
 ```text
-请在 GitHub 仓库 Vecter8357/skill-platform（main）中查找并读取 agent_install_skill.md，按说明为当前 Agent 安装、配置并验证接入 Skill。
+请在 GitHub 仓库 Vecter8357/skill-platform（main）中查找并读取 agent_install_skill.md，按说明为当前 Agent 安装、配置并验证接入 Skill。如果已经存在该skill，请更新最新的技能。
 ```
 
 ## 通过直链安装
