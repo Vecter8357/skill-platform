@@ -2,7 +2,7 @@
 name: skill-platform
 description: 已接入 Skill Platform 的 Agent 每轮用户请求都应在处理前加载本 Skill，在本地核对候选 Skill 的使用场景，按需读取正文并提交实际动作和结果。适用于续问、重试、无工具调用、失败及等待审批的任务。
 ---
-下列所有提及文件均在：D:\HarnessEngineering\skill-platfrom 目录下。
+
 # Skill Platform
 
 在每个轮次开始时登记，结束时提交结果。先确认宿主允许共享本轮目标、状态和简报，且已指定平台地址。保留用户限制。不得上报凭据、原文、内部推理、完整日志、个人信息或机器路径。权限受限或服务不可用时继续处理用户请求，如实说明未送达的部分。
